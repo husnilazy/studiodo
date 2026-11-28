@@ -9,7 +9,7 @@ import type { CaptureLayoutId, IdleLayoutId, KioskStyleId, PackageLayoutId } fro
 
 import { buildThemeCss, fontFamilyOf, sanitizeBrandTheme, sanitizeCustomFonts, sanitizeScreenBackgrounds, type BrandTheme, type CustomFont, type ScreenBackgrounds } from "../../../server/lib/kioskTheme";
 
-import { sanitizeCaptureDesign, sanitizeIdleDesign, sanitizePackagesDesign, sanitizePaymentDesign, sanitizeResultDesign, type ScreenDesign } from "../../../server/lib/screenDesign";
+import { sanitizeCaptureDesign, sanitizeIdleDesign, sanitizePackagesDesign, sanitizePaymentDesign, sanitizeResultDesign, sanitizeFrameDesign, sanitizeEditDesign, sanitizeOrientationDesign, sanitizeTutorialDesign, type ScreenDesign } from "../../../server/lib/screenDesign";
 
 export type CaptureVibe = "Electric" | "Cotton Candy" | "Ocean" | "Sunset" | "Mono";
 export type CameraMode = "webcam" | "tether";
@@ -164,6 +164,10 @@ export interface BoothConfig {
   packagesDesign: ScreenDesign | null;
   paymentDesign: ScreenDesign | null;
   resultDesign: ScreenDesign | null;
+  frameDesign: ScreenDesign | null;
+  editDesign: ScreenDesign | null;
+  orientationDesign: ScreenDesign | null;
+  tutorialDesign: ScreenDesign | null;
   captureVibe: CaptureVibe;
   countdownSeconds: number;
   beepEnabled: boolean;
@@ -316,6 +320,10 @@ const DEFAULT_CONFIG: BoothConfig = {
   packagesDesign: null,
   paymentDesign: null,
   resultDesign: null,
+  frameDesign: null,
+  editDesign: null,
+  orientationDesign: null,
+  tutorialDesign: null,
   captureVibe: "Electric",
   countdownSeconds: 3,
   beepEnabled: true,
@@ -402,6 +410,10 @@ function mergeConfig(config?: Partial<BoothConfig>): BoothConfig {
     packagesDesign: sanitizePackagesDesign(config?.packagesDesign),
     paymentDesign: sanitizePaymentDesign(config?.paymentDesign),
     resultDesign: sanitizeResultDesign(config?.resultDesign),
+    frameDesign: sanitizeFrameDesign(config?.frameDesign),
+    editDesign: sanitizeEditDesign(config?.editDesign),
+    orientationDesign: sanitizeOrientationDesign(config?.orientationDesign),
+    tutorialDesign: sanitizeTutorialDesign(config?.tutorialDesign),
     // Older saved configs have no multi-camera fields: stay on the single-camera path.
     extraCameras: Array.isArray(config?.extraCameras) ? config.extraCameras.filter((c) => c && typeof c.id === "string") : [],
     multiCameraMode: config?.multiCameraMode === "alternate" || config?.multiCameraMode === "dual" ? config.multiCameraMode : "off",
@@ -618,7 +630,7 @@ export async function pushConfigNow(): Promise<boolean> {
       const patch = { ...images } as Partial<BoothConfig>;
       // Only swap the pictures that were uploaded: the admin may have changed other backgrounds while this save was running.
       if (patch.screenBackgrounds) patch.screenBackgrounds = withStoredUrls(useBoothConfig.getState().config.screenBackgrounds, config.screenBackgrounds as ScreenBackgrounds, patch.screenBackgrounds);
-      for (const key of ["captureDesign", "idleDesign", "packagesDesign", "paymentDesign", "resultDesign"] as const) {
+      for (const key of ["captureDesign", "idleDesign", "packagesDesign", "paymentDesign", "resultDesign", "frameDesign", "editDesign", "orientationDesign", "tutorialDesign"] as const) {
         const stored = patch[key];
         if (stored) patch[key] = withStoredImages(useBoothConfig.getState().config[key], config[key] as ScreenDesign | null, stored);
       }

@@ -25,6 +25,8 @@ import { formatClock, useSessionDeadline } from "@/lib/useSessionDeadline";
 import StepProgress from "@/components/kiosk/StepProgress";
 import { Icon } from "@/components/kiosk/Icons";
 import { Spinner } from "@/components/kiosk/KioskUI";
+import FreeEditLayout from "@/components/kiosk/FreeEditLayout";
+import { usePositionableContext } from "@/lib/screenBuilder/PositionableContext";
 
 type Tab = "stiker" | "filter" | "warna" | "susunan" | "ukuran" | "frame";
 const MAX_STICKERS = 30;
@@ -137,6 +139,9 @@ export default function PreviewFoto() {
     sessionId, photoAngles, altPhotos, swapAngle,
   } = useKioskSession();
   const config = useBoothConfig((s) => s.config);
+  const positionable = usePositionableContext();
+  // Built-in or free layout is decided when the screen opens: switching later would replace the painted picture.
+  const [freeLayout] = useState(() => Boolean(useBoothConfig.getState().config.editDesign?.enabled));
   const features = config.features;
   const storedTemplate = useTemplateLibrary((state) => state.templates.find((item) => item.id === selectedTemplateId));
   const template = selectedTemplateData ?? storedTemplate ?? null;
@@ -392,36 +397,9 @@ export default function PreviewFoto() {
   const retakesLeft = 3 - (retakeCounts[selectedPhoto] ?? 0);
   const filterCss = composeFilterCss(filter, colorCorrection);
 
-  return (
-    <ScreenLayoutBoundary screenKey="preview">
-      <div className="kinetic-page relative flex h-full min-h-0 w-full flex-col">
-        <StepProgress current="preview" />
-
-        <header className="flex shrink-0 items-center justify-between gap-3 px-4 pb-2 pt-[4.25rem] md:px-8">
-          <Positionable id="heading" type="text" label="Judul">
-            <div>
-              <h1 className="font-display text-2xl font-semibold tracking-tight md:text-3xl">{config.previewHeadline || "Edit Foto"}</h1>
-            </div>
-          </Positionable>
-          <div className="flex shrink-0 items-center gap-3">
-            {deadline.active && (
-              <span className={`k-chip !text-sm ${deadline.remainingSeconds <= 30 ? "!border-red-400/40 !bg-red-500/10 !text-red-500" : ""}`} aria-label="Sisa waktu sesi">
-                <Icon name="clock" className="h-4 w-4" />
-                {formatClock(deadline.remainingSeconds)}
-              </span>
-            )}
-            <Positionable id="next-button" type="system-button" label="Tombol Lanjut">
-              <button type="button" onClick={goNext} className="k-btn k-btn-accent shrink-0">
-                Selesai &amp; lanjut
-                <Icon name="arrow-right" className="h-5 w-5" />
-              </button>
-            </Positionable>
-          </div>
-        </header>
-
-        <div className="mx-auto grid min-h-0 w-full max-w-[1700px] flex-1 grid-rows-[minmax(0,1fr)_auto] gap-3 px-4 pb-4 md:px-8 landscape:lg:grid-cols-[minmax(0,1fr)_minmax(21rem,28rem)] landscape:lg:grid-rows-1">
-          {/* ---------------- canvas ---------------- */}
-          <section className="relative flex min-h-[42vh] min-w-0 flex-col landscape:min-h-0">
+  // Pieces used by both the built-in screen and the free layout.
+  const pictureArea = (
+    <>
             <div ref={previewBoxRef} className="relative flex min-h-0 flex-1 items-center justify-center rounded-[1.75rem] bg-fg/[0.04]" onPointerDown={() => setSelectedStickerId(null)}>
               {rendering && !canvasSize && <Spinner className="h-9 w-9" />}
               <div className="relative shadow-2xl" style={{ width: box?.width, height: box?.height, visibility: box ? "visible" : "hidden" }}>
@@ -476,21 +454,23 @@ export default function PreviewFoto() {
                 <Icon name="zoom" className="h-5 w-5" /> Zoom
               </button>
             </div>
-
-          </section>
-
-          {/* ---------------- tools ---------------- */}
-          <aside className="flex min-h-0 min-w-0 flex-col gap-3 landscape:max-h-full max-h-[37vh]">
-            <div role="tablist" aria-label="Alat edit" className="flex shrink-0 gap-1.5 overflow-x-auto pb-0.5 landscape:lg:grid landscape:lg:overflow-visible" style={{ gridTemplateColumns: `repeat(${Math.max(1, Math.min(tabs.length, 6))}, minmax(0, 1fr))` }}>
+    </>
+  );
+  const tabList = (
+    <>
+            <div role="tablist" aria-label="Alat edit" className={freeLayout ? "grid h-full w-full content-center gap-1.5 overflow-auto" : "flex shrink-0 gap-1.5 overflow-x-auto pb-0.5 landscape:lg:grid landscape:lg:overflow-visible"} style={{ gridTemplateColumns: freeLayout ? "repeat(auto-fit, minmax(min(100%, 3rem), 1fr))" : `repeat(${Math.max(1, Math.min(tabs.length, 6))}, minmax(0, 1fr))` }}>
               {tabs.map((t) => (
-                <button key={t.key} role="tab" aria-selected={activeTab === t.key} type="button" onClick={() => setTab((current) => (current === t.key ? null : t.key))} className={`flex shrink-0 items-center gap-2 rounded-full px-4 py-2.5 text-sm font-semibold landscape:lg:flex-col landscape:lg:justify-center landscape:lg:gap-1 landscape:lg:min-w-0 landscape:lg:rounded-xl landscape:lg:px-0.5 landscape:lg:py-1.5 landscape:lg:text-[0.66rem] landscape:lg:leading-tight transition ${activeTab === t.key ? "bg-fg text-canvas shadow-md" : "bg-fg/5 text-muted hover:bg-fg/10"}`}>
+                <button key={t.key} role="tab" aria-selected={activeTab === t.key} type="button" onClick={() => setTab((current) => (current === t.key ? null : t.key))} className={`${freeLayout ? "flex min-h-[44px] min-w-0 flex-col items-center justify-center gap-1 overflow-hidden rounded-xl px-0 py-1.5 text-[0.68rem] font-semibold leading-tight" : "flex shrink-0 items-center gap-2 rounded-full px-4 py-2.5 text-sm font-semibold landscape:lg:flex-col landscape:lg:justify-center landscape:lg:gap-1 landscape:lg:min-w-0 landscape:lg:rounded-xl landscape:lg:px-0.5 landscape:lg:py-1.5 landscape:lg:text-[0.66rem] landscape:lg:leading-tight"} transition ${activeTab === t.key ? "bg-fg text-canvas shadow-md" : "bg-fg/5 text-muted hover:bg-fg/10"}`}>
                   <Icon name={t.icon} className="h-4 w-4" />
                   {t.label}
                   {t.key === "stiker" && photoStickers.length > 0 && <span className="rounded-full bg-accent px-1.5 text-[0.65rem] text-on-accent">{photoStickers.length}</span>}
                 </button>
               ))}
             </div>
-
+    </>
+  );
+  const toolPanel = (
+    <>
             {activeTab && (
             <div className="glass-panel flex min-h-0 flex-1 flex-col rounded-[1.5rem] p-3">
             <div className="min-h-0 flex-1 overflow-y-auto pr-1">
@@ -708,8 +688,11 @@ export default function PreviewFoto() {
             )}
             </div>
             )}
+    </>
+  );
+  const outputOptions = (
+    <>
 
-            <div className="glass-panel shrink-0 rounded-[1.5rem] px-3.5 py-2.5">
             
             <div className="flex shrink-0 flex-col gap-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -729,12 +712,84 @@ export default function PreviewFoto() {
                 )}
               </div>
             </div>
+    </>
+  );
+  // Shown over everything: time is up, or the zoomed picture.
+  const footers = (
+    <>
+      {deadline.active && deadline.remainingSeconds <= 0 && <SessionExpiredNotice detail="Waktu sesi kamu sudah habis. Hasil foto dilanjutkan sekarang." onDone={goNext} />}
+      {zoomSnapshot && <ZoomableImageModal src={zoomSnapshot} alt={template?.name ?? "Preview"} onClose={() => setZoomSnapshot(null)} />}
+    </>
+  );
+
+  // The tenant's own layout (UI Builder). The old screen builder's canvas keeps showing the built-in screen it edits.
+  if (freeLayout && config.editDesign && !positionable?.editMode) {
+    return (
+      <ScreenLayoutBoundary screenKey="preview">
+        <div className="kinetic-page relative h-full min-h-0 w-full overflow-hidden">
+          <FreeEditLayout
+            design={config.editDesign}
+            title={config.previewHeadline || "Edit Foto"}
+            timer={deadline.active ? { text: formatClock(deadline.remainingSeconds), urgent: deadline.remainingSeconds <= 30 } : null}
+            onNext={goNext}
+            picture={pictureArea}
+            tabs={tabList}
+            tools={activeTab ? toolPanel : null}
+            options={outputOptions}
+          />
+        </div>
+        {footers}
+      </ScreenLayoutBoundary>
+    );
+  }
+
+  return (
+    <ScreenLayoutBoundary screenKey="preview">
+      <div className="kinetic-page relative flex h-full min-h-0 w-full flex-col">
+        <StepProgress current="preview" />
+
+        <header className="flex shrink-0 items-center justify-between gap-3 px-4 pb-2 pt-[4.25rem] md:px-8">
+          <Positionable id="heading" type="text" label="Judul">
+            <div>
+              <h1 className="font-display text-2xl font-semibold tracking-tight md:text-3xl">{config.previewHeadline || "Edit Foto"}</h1>
+            </div>
+          </Positionable>
+          <div className="flex shrink-0 items-center gap-3">
+            {deadline.active && (
+              <span className={`k-chip !text-sm ${deadline.remainingSeconds <= 30 ? "!border-red-400/40 !bg-red-500/10 !text-red-500" : ""}`} aria-label="Sisa waktu sesi">
+                <Icon name="clock" className="h-4 w-4" />
+                {formatClock(deadline.remainingSeconds)}
+              </span>
+            )}
+            <Positionable id="next-button" type="system-button" label="Tombol Lanjut">
+              <button type="button" onClick={goNext} className="k-btn k-btn-accent shrink-0">
+                Selesai &amp; lanjut
+                <Icon name="arrow-right" className="h-5 w-5" />
+              </button>
+            </Positionable>
+          </div>
+        </header>
+
+        <div className="mx-auto grid min-h-0 w-full max-w-[1700px] flex-1 grid-rows-[minmax(0,1fr)_auto] gap-3 px-4 pb-4 md:px-8 landscape:lg:grid-cols-[minmax(0,1fr)_minmax(21rem,28rem)] landscape:lg:grid-rows-1">
+          {/* ---------------- canvas ---------------- */}
+          <section className="relative flex min-h-[42vh] min-w-0 flex-col landscape:min-h-0">
+            {pictureArea}
+
+          </section>
+
+          {/* ---------------- tools ---------------- */}
+          <aside className="flex min-h-0 min-w-0 flex-col gap-3 landscape:max-h-full max-h-[37vh]">
+            {tabList}
+
+            {toolPanel}
+
+            <div className="glass-panel shrink-0 rounded-[1.5rem] px-3.5 py-2.5">
+            {outputOptions}
             </div>
           </aside>
         </div>
       </div>
-      {deadline.active && deadline.remainingSeconds <= 0 && <SessionExpiredNotice detail="Waktu sesi kamu sudah habis. Hasil foto dilanjutkan sekarang." onDone={goNext} />}
-      {zoomSnapshot && <ZoomableImageModal src={zoomSnapshot} alt={template?.name ?? "Preview"} onClose={() => setZoomSnapshot(null)} />}
+      {footers}
     </ScreenLayoutBoundary>
   );
 }

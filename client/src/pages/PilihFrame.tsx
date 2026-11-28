@@ -16,6 +16,9 @@ import { BackButton, ScreenTitle, Spinner } from "@/components/kiosk/KioskUI";
 import { Icon } from "@/components/kiosk/Icons";
 import { paperItemsSummary } from "@/lib/printLayout";
 import { useWideLandscape } from "@/lib/useWideLandscape";
+import FreeFrameLayout from "@/components/kiosk/FreeFrameLayout";
+import { cardSkin, type CardSkin } from "@/components/kiosk/FreePackagesLayout";
+import { usePositionableContext } from "@/lib/screenBuilder/PositionableContext";
 
 interface FrameOption {
   id: string;
@@ -55,6 +58,8 @@ export default function PilihFrame() {
     if (lockedFrame) navigate(getNextRoute("frame", kioskFlow), { replace: true });
   }, [lockedFrame, kioskFlow, navigate]);
   const frameHeadline = useBoothConfig((s) => s.config.frameHeadline);
+  const frameDesign = useBoothConfig((s) => s.config.frameDesign);
+  const positionable = usePositionableContext();
   const localTemplates = useTemplateLibrary((state) => state.templates);
   // The category list an admin builds in Kelola Frame (Admin → Kelola Frame →
   // "+ Kategori baru…") — read from the same shared store so a category
@@ -216,12 +221,14 @@ export default function PilihFrame() {
 
   // Frames are chosen BEFORE the photos are taken, so there is nothing to show inside the photo windows yet.
   // Draw numbered placeholder tiles exactly where the real slots are, so the customer sees where each photo will land.
-  const renderPreview = (frame: FrameOption, big = false) => {
+  const renderPreview = (frame: FrameOption, big = false, fitBlock = false) => {
     const ratio = frame.canvasWidth && frame.canvasHeight ? `${frame.canvasWidth} / ${frame.canvasHeight}` : "2 / 3";
     const ratioNumber = frame.canvasWidth && frame.canvasHeight ? frame.canvasWidth / frame.canvasHeight : 2 / 3;
     // Big mode: as tall as the screen comfortably allows (height from vh, width follows the frame's real shape and is
     // capped by the panel) — a percentage height here would be circular inside a flex column.
-    const style = big
+    const style = fitBlock
+      ? { aspectRatio: ratio, width: `min(100cqw, calc((100cqh - 2.5rem) * ${ratioNumber}))` }
+      : big
       ? { aspectRatio: ratio, width: `min(100%, calc(clamp(300px, 54vh, 720px) * ${ratioNumber}))` }
       : { aspectRatio: ratio };
     return (
@@ -242,21 +249,19 @@ export default function PilihFrame() {
     );
   };
 
-  return (
-    <ScreenLayoutBoundary screenKey="frame">
-      <div className="kinetic-page relative flex h-full min-h-0 w-full flex-col">
-        <StepProgress current="frame" />
-        <div className={`shrink-0 px-6 md:px-10 ${wide ? "pb-2 pt-[112px]" : "pb-3 pt-20"}`}>
-          <ScreenTitle compact={wide} title={frameHeadline || "Pilih Frame"} subtitle={selectedPackage?.paperItems?.length ? `Opsional. Frame dipakai untuk semua cetakan: ${paperItemsSummary(selectedPackage.paperItems)}.` : "Opsional. Bisa lanjut tanpa frame."} />
-        </div>
-
+  // Pieces used by both the built-in screen and the free layout.
+  const loadingNotice = (
+    <>
         {loading && (
           <div className="flex flex-1 items-center justify-center gap-3 text-muted">
             <Spinner />
             <span>Memuat frame…</span>
           </div>
         )}
-
+    </>
+  );
+  const errorNotice = (
+    <>
         {!loading && loadError && (
           <div className="flex min-h-0 flex-1 items-center justify-center px-6">
             <div className="max-w-lg rounded-2xl border border-amber-400/30 bg-amber-400/10 p-5 text-center text-sm text-amber-700">
@@ -269,9 +274,10 @@ export default function PilihFrame() {
             </div>
           </div>
         )}
-
-        {!loading && !loadError && (
-          <>
+    </>
+  );
+  const orientationTabs = (
+    <>
             {/* Portrait / landscape: only when this booth actually has both kinds */}
             {counts && counts.portrait > 0 && counts.landscape > 0 && (
               <div className="flex shrink-0 justify-center px-6 pb-3">
@@ -293,7 +299,10 @@ export default function PilihFrame() {
                 </div>
               </div>
             )}
-
+    </>
+  );
+  const categoryChips = (
+    <>
             {/* Category chips */}
             {categoryGroups.length > 1 && (
               <div className="flex shrink-0 gap-2 overflow-x-auto px-6 pb-3 [&>*:first-child]:ml-auto [&>*:last-child]:mr-auto">
@@ -304,9 +313,10 @@ export default function PilihFrame() {
                 ))}
               </div>
             )}
-
-            <div className={`flex min-h-0 flex-1 gap-6 px-6 md:px-10 ${wide ? "pb-6" : "pb-0"}`}>
-            <div className={`min-h-0 min-w-0 flex-1 overflow-y-auto ${wide ? "" : "pb-6"}`}>
+    </>
+  );
+  const frameGrid = (free?: { skin: CardSkin; columns?: number }) => (
+    <>
               {options.length === 0 && (
                 <div className="glass-panel mx-auto mt-6 flex max-w-md flex-col items-center gap-3 rounded-3xl p-8 text-center">
                   <Icon name="frame" className="h-8 w-8 text-accent" />
@@ -314,7 +324,7 @@ export default function PilihFrame() {
                   <p className="text-sm text-muted">Kamu tetap bisa berfoto tanpa frame.</p>
                 </div>
               )}
-              <div className={`mx-auto grid justify-center ${wide ? "max-w-none gap-4 pr-1" : "max-w-[1400px] gap-5"}`} style={{ gridTemplateColumns: wide ? (orientation === "landscape" ? "repeat(auto-fill, minmax(min(100%, 11rem), 13rem))" : "repeat(auto-fill, minmax(min(100%, 7rem), 8.25rem))") : (orientation === "landscape" ? "repeat(auto-fit, minmax(min(100%, 16rem), 22rem))" : "repeat(auto-fit, minmax(min(100%, 12rem), 17rem))") }}>
+              <div className={`mx-auto grid w-full justify-center ${wide ? "max-w-none gap-4 pr-1" : "max-w-[1400px] gap-5"}`} style={{ gridTemplateColumns: free ? (free.columns ? `repeat(${free.columns}, minmax(0, 1fr))` : `repeat(auto-fill, minmax(min(100%, ${orientation === "landscape" ? "12rem" : "8.5rem"}), ${orientation === "landscape" ? "17rem" : "11rem"}))`) : wide ? (orientation === "landscape" ? "repeat(auto-fill, minmax(min(100%, 11rem), 13rem))" : "repeat(auto-fill, minmax(min(100%, 7rem), 8.25rem))") : (orientation === "landscape" ? "repeat(auto-fit, minmax(min(100%, 16rem), 22rem))" : "repeat(auto-fit, minmax(min(100%, 12rem), 17rem))") }}>
                 {visibleFrames.map((frame, i) => {
                   const active = selectedId === frame.id;
                   return (
@@ -326,10 +336,12 @@ export default function PilihFrame() {
                       initial={{ opacity: 0, y: 16 }}
                       animate={{ opacity: 1, y: 0 }}
                       transition={{ delay: Math.min(i, 8) * 0.04 }}
-                      className={`glass-panel relative flex flex-col text-left transition ${wide ? "gap-2 rounded-2xl p-2" : "gap-3 rounded-3xl p-3"} ${active ? "!border-accent shadow-[0_0_0_3px_var(--accent)]" : "hover:border-accent/50"}`}
+                      className={`${free?.skin.card ? "shadow-lg" : "glass-panel"} relative flex flex-col text-left transition ${wide ? "gap-2 rounded-2xl p-2" : "gap-3 rounded-3xl p-3"} ${active ? "!border-accent shadow-[0_0_0_3px_var(--accent)]" : "hover:border-accent/50"}`}
+                      // The outline of the chosen frame follows the tenant's marker color.
+                      style={{ ...free?.skin.card, ...(active && (free?.skin.card || free?.skin.priceColor) ? { boxShadow: `0 0 0 4px ${free.skin.priceColor ?? "var(--accent)"}` } : null) }}
                     >
                       {renderPreview(frame)}
-                      <span className={`truncate px-1 text-center font-semibold ${wide ? "text-xs" : "text-sm"}`}>{frame.name}</span>
+                      {!free?.skin.hideDescription && <span className={`truncate px-1 text-center font-semibold ${wide ? "text-xs" : "text-sm"}`}>{frame.name}</span>}
                       {active && (
                         <span className={`absolute flex items-center justify-center rounded-full bg-accent text-on-accent shadow-lg animate-pop-in ${wide ? "right-3 top-3 h-7 w-7" : "right-4 top-4 h-8 w-8"}`}><Icon name="check" className="h-4 w-4" strokeWidth={3} /></span>
                       )}
@@ -337,6 +349,73 @@ export default function PilihFrame() {
                   );
                 })}
               </div>
+    </>
+  );
+  const subtitle = selectedPackage?.paperItems?.length ? `Opsional. Frame dipakai untuk semua cetakan: ${paperItemsSummary(selectedPackage.paperItems)}.` : "Opsional. Bisa lanjut tanpa frame.";
+  const back = () => navigate(getPreviousRoute("frame", kioskFlow));
+
+  // The tenant's own layout (UI Builder). The old screen builder's canvas keeps showing the built-in screen it edits.
+  const design = frameDesign;
+  if (design?.enabled && !positionable?.editMode) {
+    return (
+      <ScreenLayoutBoundary screenKey="frame">
+        <div className="kinetic-page relative h-full min-h-0 w-full overflow-hidden">
+          <FreeFrameLayout
+            design={design}
+            title={frameHeadline || "Pilih Frame"}
+            subtitle={subtitle}
+            filters={!loading && !loadError ? <>{orientationTabs}{categoryChips}</> : null}
+            renderFrames={(block) => (
+              <>
+                {loadingNotice}
+                {errorNotice}
+                {!loading && !loadError && frameGrid({ skin: cardSkin(block), columns: block.columns || undefined })}
+              </>
+            )}
+            chosen={
+              selected && !noFrameSelected ? (
+                <>
+                  {renderPreview(selected, true, true)}
+                  <p className="mt-2 max-w-full shrink-0 truncate text-center font-display text-lg font-semibold">{selected.name}</p>
+                </>
+              ) : (
+                <div className="flex flex-col items-center gap-2 px-4 text-center">
+                  <Icon name="frame" className="h-8 w-8 text-accent" />
+                  <p className="font-display text-lg font-semibold">{noFrameSelected ? "Tanpa frame" : "Sentuh salah satu frame"}</p>
+                </div>
+              )
+            }
+            onBack={paymentDone ? null : back}
+            onNoFrame={() => choose(true)}
+            onNext={() => choose()}
+            canContinue={Boolean(selected) || noFrameSelected}
+          />
+        </div>
+      </ScreenLayoutBoundary>
+    );
+  }
+
+  return (
+    <ScreenLayoutBoundary screenKey="frame">
+      <div className="kinetic-page relative flex h-full min-h-0 w-full flex-col">
+        <StepProgress current="frame" />
+        <div className={`shrink-0 px-6 md:px-10 ${wide ? "pb-2 pt-[112px]" : "pb-3 pt-20"}`}>
+          <ScreenTitle compact={wide} title={frameHeadline || "Pilih Frame"} subtitle={subtitle} />
+        </div>
+
+        {loadingNotice}
+
+        {errorNotice}
+
+        {!loading && !loadError && (
+          <>
+            {orientationTabs}
+
+            {categoryChips}
+
+            <div className={`flex min-h-0 flex-1 gap-6 px-6 md:px-10 ${wide ? "pb-6" : "pb-0"}`}>
+            <div className={`min-h-0 min-w-0 flex-1 overflow-y-auto ${wide ? "" : "pb-6"}`}>
+              {frameGrid()}
             </div>
 
             {/* Wide screens: one big preview of the chosen frame, with the actions right under it (compact buttons —
@@ -358,7 +437,7 @@ export default function PilihFrame() {
                   )}
                 </div>
                 <div className="flex shrink-0 items-center justify-between gap-3 border-t border-fg/10 pt-4">
-                  <div className="[&_button]:!min-h-0 [&_button]:!gap-2 [&_button]:!px-[16px] [&_button]:!py-[10px] [&_button]:!text-[17px] [&_button]:whitespace-nowrap [&_svg]:!h-[18px] [&_svg]:!w-[18px]">{!paymentDone && <BackButton onClick={() => navigate(getPreviousRoute("frame", kioskFlow))} />}</div>
+                  <div className="[&_button]:!min-h-0 [&_button]:!gap-2 [&_button]:!px-[16px] [&_button]:!py-[10px] [&_button]:!text-[17px] [&_button]:whitespace-nowrap [&_svg]:!h-[18px] [&_svg]:!w-[18px]">{!paymentDone && <BackButton onClick={back} />}</div>
                   <div className="flex items-center gap-2">
                     <Positionable id="no-frame-button" type="system-button" label="Lanjut tanpa frame">
                       <button type="button" onClick={() => choose(true)} className="k-btn k-btn-ghost !min-h-0 !px-[14px] !py-[10px] !text-[17px] whitespace-nowrap">Tanpa frame</button>
@@ -379,9 +458,9 @@ export default function PilihFrame() {
 
         {/* Action bar: always visible, so "what do I press now?" is never a question */}
         {/* Wide screens keep their buttons in the preview panel, which is not there when loading failed: show the bar then. */}
-        {(!wide || (!loading && loadError)) && <div className="glass-panel shrink-0rounded-none border-x-0 border-b-0 px-6 py-4 md:px-10">
+        {(!wide || (!loading && loadError)) && <div className="glass-panel shrink-0 rounded-none border-x-0 border-b-0 px-6 py-4 md:px-10">
           <div className="mx-auto flex max-w-[1400px] flex-wrap items-center justify-between gap-3">
-            {!paymentDone && <BackButton onClick={() => navigate(getPreviousRoute("frame", kioskFlow))} />}
+            {!paymentDone && <BackButton onClick={back} />}
             <p className="hidden min-w-0 flex-1 truncate text-center text-sm text-muted xl:block">
               {noFrameSelected ? "Tanpa frame" : selected ? <>Dipilih: <strong className="text-fg">{selected.name}</strong></> : "Belum ada frame dipilih"}
             </p>

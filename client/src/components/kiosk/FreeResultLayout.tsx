@@ -37,7 +37,7 @@ const BUTTONS = {
   extra: { icon: "printer", look: "k-btn" },
 } as const;
 
-function ActionBlock({ block, action, icon, look }: { block: ScreenBlock; action: ResultAction; icon: string; look: string }) {
+export function ActionBlock({ block, action, icon, look }: { block: ScreenBlock; action: ResultAction; icon: string; look: string }) {
   const styled = isStyled(block);
   const text = block.label ?? action.text;
   return (

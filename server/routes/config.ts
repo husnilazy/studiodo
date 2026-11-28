@@ -272,7 +272,7 @@ configRouter.patch("/kiosk-config", requireAdminAuth, async (req, res) => {
 
     // Free screen layouts (lib/screenDesign.ts). Their pictures go to file storage like every other image.
     const storedByData = new Map<string, string>(); // the same picture is often used on both orientations and screens
-    for (const [key, screen] of [["captureDesign", "capture"], ["idleDesign", "idle"], ["packagesDesign", "packages"], ["paymentDesign", "payment"], ["resultDesign", "result"]] as const) {
+    for (const [key, screen] of [["captureDesign", "capture"], ["idleDesign", "idle"], ["packagesDesign", "packages"], ["paymentDesign", "payment"], ["resultDesign", "result"], ["frameDesign", "frame"], ["editDesign", "preview"], ["orientationDesign", "orientation"], ["tutorialDesign", "tutorial"]] as const) {
       if (body[key] === undefined) continue;
       const design = sanitizeScreenDesign(screen, body[key]);
       let uploaded = false;

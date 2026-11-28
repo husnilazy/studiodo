@@ -12,6 +12,10 @@ export const BLOCK_TYPES = [
   "packages", "back", // package picker ("back" is shared with payment)
   "total", "methods", // payment
   "preview", "qr", "finish", "print", "send", "extra", "countdown", // result
+  "filters", "frames", "framepreview", "next", "noframe", // frame picker
+  "tabs", "tools", "options", // photo editor
+  "choices", // camera view question
+  "steps", // how to use
   "text", "image", "video", "marquee", // own blocks, any screen
 ] as const;
 export type BlockType = (typeof BLOCK_TYPES)[number];
@@ -70,9 +74,15 @@ export interface ScreenBlock {
   qrisLabel?: string;
   voucherLabel?: string;
   cashLabel?: string;
+  // Camera view question: own names for the two choices.
+  mirrorLabel?: string;
+  normalLabel?: string;
+  // How to use: own wording per step, keyed by the step's name in the kiosk flow.
+  stepTitles?: Record<string, string>;
+  stepTexts?: Record<string, string>;
 }
 
-export type DesignScreen = "capture" | "idle" | "packages" | "payment" | "result";
+export type DesignScreen = "capture" | "idle" | "tutorial" | "packages" | "orientation" | "payment" | "frame" | "preview" | "result";
 
 export interface ScreenDesign {
   enabled: boolean;
@@ -119,7 +129,19 @@ export const BLOCK_LABEL: Record<BlockType, string> = {
   send: "Kirim hasil",
   extra: "Tambah cetak",
   countdown: "Hitung mundur",
+  filters: "Filter frame",
+  frames: "Daftar frame",
+  framepreview: "Pratinjau frame",
+  next: "Tombol lanjut",
+  noframe: "Tanpa frame",
+  tabs: "Pilihan alat",
+  tools: "Panel alat",
+  options: "Arah hasil & ulangi",
+  choices: "Pilihan tampilan",
+  steps: "Daftar langkah",
 };
+/** The steps a "how to use" list can describe (the kiosk flow without the tutorial itself). */
+export const TUTORIAL_STEPS = ["packages", "orientation", "payment", "frame", "capture", "preview", "result"] as const;
 
 /** These may appear any number of times, on any screen; every other block exists at most once. */
 export const REPEATABLE_BLOCKS: readonly BlockType[] = ["text", "image", "video", "marquee"];
@@ -259,6 +281,90 @@ const RESULT_TEMPLATES: Record<string, Template> = {
   },
 };
 
+const FRAME_TEMPLATES: Record<string, Template> = {
+  side: {
+    label: "Daftar dan pratinjau",
+    hint: "Pilih di daftar, lihat besar di samping atau bawah",
+    landscape: {
+      title: [3, 8.5, 57, 12, 2, { align: "left" }], filters: [3, 21.5, 57, 11], frames: [3, 33.5, 57, 64.5], framepreview: [62, 9, 35, 75],
+      back: [62, 86, 10.5, 12], noframe: [73.5, 86, 10.5, 12], next: [85, 86, 12, 12],
+    },
+    portrait: {
+      title: [5, 7, 90, 9], filters: [3, 17, 94, 9], frames: [3, 27, 94, 40], framepreview: [3, 68, 94, 22],
+      back: [3, 92, 27, 6], noframe: [32, 92, 27, 6], next: [61, 92, 36, 6],
+    },
+  },
+  wide: {
+    label: "Daftar penuh",
+    hint: "Frame sebanyak mungkin di satu layar",
+    landscape: {
+      title: [3, 8.5, 94, 11], filters: [3, 20.5, 94, 10], frames: [3, 31.5, 94, 55],
+      back: [3, 88, 18, 10], noframe: [57, 88, 18, 10], next: [77, 88, 20, 10],
+    },
+    portrait: {
+      title: [5, 7, 90, 9], filters: [3, 17, 94, 9], frames: [3, 27, 94, 63.5],
+      back: [3, 92, 27, 6], noframe: [32, 92, 27, 6], next: [61, 92, 36, 6],
+    },
+  },
+};
+
+const EDIT_TEMPLATES: Record<string, Template> = {
+  right: {
+    label: "Alat di kanan",
+    hint: "Foto besar di kiri atau atas, alat di kanan atau bawah",
+    landscape: {
+      title: [3, 8.5, 45, 9, 2, { align: "left" }], timer: [62, 9, 13, 8], next: [76, 8.5, 21, 9],
+      preview: [3, 19, 60, 79], tabs: [65, 19, 32, 12], tools: [65, 32, 32, 53], options: [65, 86, 32, 12],
+    },
+    portrait: {
+      title: [4, 7, 44, 6, 2, { align: "left" }], timer: [50, 7.4, 17, 5.2], next: [69, 7, 28, 6],
+      preview: [3, 14, 94, 44.5], tabs: [3, 59.5, 94, 7], tools: [3, 67.5, 94, 24], options: [3, 92.5, 94, 6.5],
+    },
+  },
+  left: {
+    label: "Alat di kiri",
+    hint: "Untuk tablet yang alatnya lebih enak di tangan kiri",
+    landscape: {
+      title: [3, 8.5, 45, 9, 2, { align: "left" }], timer: [62, 9, 13, 8], next: [76, 8.5, 21, 9],
+      preview: [37, 19, 60, 79], tabs: [3, 19, 32, 12], tools: [3, 32, 32, 53], options: [3, 86, 32, 12],
+    },
+    portrait: {
+      title: [4, 7, 44, 6, 2, { align: "left" }], timer: [50, 7.4, 17, 5.2], next: [69, 7, 28, 6],
+      tabs: [3, 14, 94, 7], tools: [3, 22, 94, 24], options: [3, 47, 94, 6.5], preview: [3, 54.5, 94, 44],
+    },
+  },
+};
+
+const ORIENTATION_TEMPLATES: Record<string, Template> = {
+  center: {
+    label: "Di tengah",
+    hint: "Judul, dua pilihan, tombol kembali",
+    landscape: { title: [15, 9, 70, 13], choices: [8, 23.5, 84, 63], back: [34, 88, 32, 10] },
+    portrait: { title: [6, 7, 88, 10], choices: [4, 18.5, 92, 70], back: [20, 90.5, 60, 6] },
+  },
+  side: {
+    label: "Judul di samping",
+    hint: "Judul di kiri, pilihan di kanan",
+    landscape: { title: [3, 11, 28, 24, 2, { align: "left" }], choices: [33, 10, 64, 88], back: [3, 87, 28, 10] },
+    portrait: { title: [5, 7, 90, 10, 2, { align: "left" }], choices: [4, 18.5, 92, 72], back: [5, 92.5, 62, 5.5] },
+  },
+};
+
+const TUTORIAL_TEMPLATES: Record<string, Template> = {
+  center: {
+    label: "Di tengah",
+    hint: "Judul, langkah-langkah, tombol mulai",
+    landscape: { title: [12, 5, 76, 17], steps: [4, 23.5, 92, 60], next: [33, 86, 34, 11] },
+    portrait: { title: [6, 4, 88, 12], steps: [4, 17.5, 92, 70], next: [15, 90, 70, 7] },
+  },
+  side: {
+    label: "Judul di samping",
+    hint: "Judul dan tombol di kiri, langkah di kanan",
+    landscape: { title: [3, 8, 28, 36, 2, { align: "left" }], next: [3, 83, 28, 13], steps: [33, 4, 64, 92] },
+    portrait: { title: [5, 4, 90, 12, 2, { align: "left" }], steps: [4, 17.5, 92, 71], next: [5, 91, 90, 6.5] },
+  },
+};
+
 const CAPTURE_TEMPLATES: Record<string, Template> = {
   panel: { label: "Panel samping", hint: "Kamera besar, kontrol di samping atau di bawah", ...CAPTURE_BOXES.panel },
   fullscreen: { label: "Layar penuh", hint: "Live view memenuhi layar, tombol melayang", ...CAPTURE_BOXES.fullscreen },
@@ -312,6 +418,41 @@ export const SCREEN_SPECS: Record<DesignScreen, ScreenSpec> = {
     base: "split",
     extras: { showSteps: true },
   },
+  frame: {
+    label: "Pilih frame",
+    types: ["title", "filters", "frames", "framepreview", "next", "noframe", "back"],
+    // The filters are the only way to the other frame shape, and "no frame" the only way on when frames cannot load.
+    required: ["filters", "frames", "next", "noframe", "back"],
+    templates: FRAME_TEMPLATES,
+    base: "side",
+    extras: { showSteps: true },
+  },
+  preview: {
+    label: "Edit foto",
+    types: ["title", "timer", "next", "preview", "tabs", "tools", "options"],
+    // Without the photo, the tools, the output options (mirror / retake) or the way on, the step cannot be finished properly.
+    required: ["preview", "tabs", "tools", "options", "next"],
+    templates: EDIT_TEMPLATES,
+    base: "right",
+    extras: { showSteps: true },
+  },
+  orientation: {
+    label: "Tampilan kamera",
+    types: ["title", "choices", "back"],
+    required: ["choices", "back"],
+    templates: ORIENTATION_TEMPLATES,
+    base: "center",
+    extras: { showSteps: true },
+  },
+  tutorial: {
+    label: "Tutorial",
+    types: ["title", "steps", "next"],
+    required: ["steps", "next"],
+    templates: TUTORIAL_TEMPLATES,
+    base: "center",
+    // The tutorial is not a numbered step of the flow, so it has no step indicator.
+    extras: { showSteps: false },
+  },
   capture: {
     label: "Sesi foto",
     types: ["live", "shutter", "photos", "title", "counter", "timer", "mode", "zoom", "mirror", "filter", "continue"],
@@ -364,6 +505,15 @@ export function fitBox(box: { x: number; y: number; w: number; h: number }) {
 
 const words = (value: unknown) => (typeof value === "string" && value !== "" ? value.slice(0, 80) : undefined);
 
+function stepWords(value: unknown): Record<string, string> | undefined {
+  if (!isObj(value)) return undefined;
+  const entries = TUTORIAL_STEPS.flatMap((step) => {
+    const text = words(value[step]);
+    return text ? [[step, text] as const] : [];
+  });
+  return entries.length ? Object.fromEntries(entries) : undefined;
+}
+
 function sanitizeBlock(raw: unknown, screen: DesignScreen): ScreenBlock | null {
   if (!isObj(raw)) return null;
   const type = BLOCK_TYPES.find((t) => t === raw.type && (SCREEN_SPECS[screen].types.includes(t) || REPEATABLE_BLOCKS.includes(t)));
@@ -402,6 +552,10 @@ function sanitizeBlock(raw: unknown, screen: DesignScreen): ScreenBlock | null {
     qrisLabel: words(raw.qrisLabel),
     voucherLabel: words(raw.voucherLabel),
     cashLabel: words(raw.cashLabel),
+    mirrorLabel: words(raw.mirrorLabel),
+    normalLabel: words(raw.normalLabel),
+    stepTitles: stepWords(raw.stepTitles),
+    stepTexts: stepWords(raw.stepTexts),
   };
   for (const [key, value] of Object.entries(optional)) if (value !== undefined) (block as unknown as Obj)[key] = value;
   return block;
@@ -451,9 +605,9 @@ export function photoColumns(count: number, width: number, height: number): numb
   return best;
 }
 
-const PRESSABLE: readonly BlockType[] = ["shutter", "start", "back", "finish", "print", "send", "extra", "mode", "zoom", "mirror", "filter", "continue"];
+const PRESSABLE: readonly BlockType[] = ["shutter", "start", "back", "next", "noframe", "tabs", "finish", "print", "send", "extra", "mode", "zoom", "mirror", "filter", "continue"];
 /** The block each screen is about: nothing may lie on top of it. */
-const MAIN_ACTION: readonly BlockType[] = ["shutter", "start", "packages", "methods", "qr", "finish"];
+const MAIN_ACTION: readonly BlockType[] = ["shutter", "start", "packages", "methods", "qr", "finish", "frames", "next", "tools", "choices", "steps"];
 /** Blocks made of words: two of them on the same spot cannot be read. */
 const WORDS: readonly BlockType[] = ["logo", "headline", "subheadline", "promo", "title", "total", "countdown", "text", "marquee"];
 const overlaps = (a: ScreenBlock, b: ScreenBlock) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
@@ -483,6 +637,9 @@ export function designWarnings(blocks: ScreenBlock[], width: number, height: num
     else if (PRESSABLE.includes(block.type) && short < 40) warnings.push({ id: block.id, message: `${BLOCK_LABEL[block.type]} terlalu kecil untuk jari (minimal 40 px).` });
     if (block.type === "packages" && (block.w * block.h) / 10000 < 0.35) warnings.push({ id: block.id, message: "Area daftar paket sempit, pelanggan harus banyak menggeser." });
     if (block.type === "methods" && (block.w * block.h) / 10000 < 0.3) warnings.push({ id: block.id, message: "Area pilihan bayar sempit, pelanggan harus banyak menggeser." });
+    if (block.type === "frames" && (block.w * block.h) / 10000 < 0.25) warnings.push({ id: block.id, message: "Area daftar frame sempit, pelanggan harus banyak menggeser." });
+    if (block.type === "tools" && (block.w * block.h) / 10000 < 0.13) warnings.push({ id: block.id, message: "Panel alat sempit, pelanggan harus banyak menggeser." });
+    if (block.type === "choices" && (block.w * block.h) / 10000 < 0.3) warnings.push({ id: block.id, message: "Area pilihan sempit, pelanggan harus banyak menggeser." });
     if (block.type === "qr" && short < 200) warnings.push({ id: block.id, message: "Kode QR terlalu kecil untuk dipindai dengan nyaman (blok minimal 200 px)." });
     if (block.type === "preview" && (block.w * block.h) / 10000 < 0.2) warnings.push({ id: block.id, message: "Hasil foto tampil sangat kecil." });
     if (block.type === "live" && (block.w * block.h) / 10000 < 0.2) warnings.push({ id: block.id, message: "Live view sangat kecil, pelanggan sulit melihat posenya." });
@@ -493,7 +650,8 @@ export function designWarnings(blocks: ScreenBlock[], width: number, height: num
     const solid = block.bg && (block.bgOpacity ?? 100) >= 70 ? block.bg : null;
     const unreadable = (front: string | undefined, back: string | null | undefined) => Boolean(front && back && contrastRatio(front, back) < 3);
     if (unreadable(block.color, solid)) warnings.push({ id: block.id, message: `Tulisan di ${name} sulit dibaca di warna latarnya.` });
-    if (unreadable(block.priceColor, solid)) warnings.push({ id: block.id, message: `Warna harga/ikon di ${name} sulit dibaca di warna latarnya.` });
+    // On the frame list that color marks the chosen frame (an outline), not words.
+    if (block.type !== "frames" && unreadable(block.priceColor, solid)) warnings.push({ id: block.id, message: `Warna harga/ikon di ${name} sulit dibaca di warna latarnya.` });
     if (unreadable(block.buttonColor, block.buttonBg)) warnings.push({ id: block.id, message: `Tulisan tombol di ${name} sulit dibaca.` });
   }
   for (const action of visible.filter((b) => MAIN_ACTION.includes(b.type))) {
@@ -517,4 +675,8 @@ export const sanitizeCaptureDesign = (value: unknown) => sanitizeScreenDesign("c
 export const sanitizePackagesDesign = (value: unknown) => sanitizeScreenDesign("packages", value);
 export const sanitizePaymentDesign = (value: unknown) => sanitizeScreenDesign("payment", value);
 export const sanitizeResultDesign = (value: unknown) => sanitizeScreenDesign("result", value);
+export const sanitizeFrameDesign = (value: unknown) => sanitizeScreenDesign("frame", value);
+export const sanitizeEditDesign = (value: unknown) => sanitizeScreenDesign("preview", value);
+export const sanitizeOrientationDesign = (value: unknown) => sanitizeScreenDesign("orientation", value);
+export const sanitizeTutorialDesign = (value: unknown) => sanitizeScreenDesign("tutorial", value);
 export const sanitizeIdleDesign = (value: unknown) => sanitizeScreenDesign("idle", value);

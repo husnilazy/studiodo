@@ -25,7 +25,7 @@ export const IS_KIOSK_PREVIEW = (() => {
 /** The preview frame is the UI Builder's canvas: nothing may start by itself while the admin is arranging the screen. */
 export const IS_DESIGNER_PREVIEW = IS_KIOSK_PREVIEW && new URLSearchParams(window.location.search).has("designer");
 
-export type PreviewStage = "idle" | "packages" | "orientation" | "payment" | "frame" | "capture" | "preview" | "result";
+export type PreviewStage = "idle" | "tutorial" | "packages" | "orientation" | "payment" | "frame" | "capture" | "preview" | "result";
 
 export const PREVIEW_MESSAGE = "studiodo-kiosk-preview-goto";
 /** parent → frame: the design being edited right now (applied instantly, nothing is saved from inside the frame). */
@@ -50,6 +50,7 @@ export const ROUTE_STAGE: Record<string, PreviewStage> = {
 
 const STAGE_ROUTE: Record<PreviewStage, string> = {
   idle: "/",
+  tutorial: "/tutorial",
   packages: "/paket",
   orientation: "/orientasi",
   payment: "/bayar",
@@ -189,7 +190,7 @@ async function pickPackage(): Promise<Package> {
 
 export async function seedStage(stage: PreviewStage) {
   const session = useKioskSession.getState();
-  if (stage === "idle" || stage === "packages") {
+  if (stage === "idle" || stage === "tutorial" || stage === "packages") {
     session.resetSession();
     return;
   }
@@ -213,6 +214,37 @@ const SAMPLE_PACKAGES = [
   { id: "preview-package-2", name: "Paket Seru", price: "60000", photoCount: 4, hasGif: true, hasVideo: false, hasStopMotion: false, extraPrints: [], description: "4 foto + GIF animasi" },
   { id: "preview-package-3", name: "Paket Lengkap", price: "95000", photoCount: 6, hasGif: true, hasVideo: true, hasStopMotion: true, extraPrints: [], description: "6 foto + GIF + video" },
 ];
+
+/** A frame overlay with see-through photo windows, drawn on the spot. */
+function sampleFrame(id: string, name: string, orientation: "portrait" | "landscape", color: string, category: string, slots: { x: number; y: number; w: number; h: number }[]) {
+  const canvas = document.createElement("canvas");
+  canvas.width = orientation === "portrait" ? 400 : 600;
+  canvas.height = orientation === "portrait" ? 600 : 400;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = color;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  for (const slot of slots) ctx.clearRect(slot.x * canvas.width, slot.y * canvas.height, slot.w * canvas.width, slot.h * canvas.height);
+  ctx.fillStyle = "rgba(255,255,255,0.92)";
+  ctx.font = "700 26px sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText(name, canvas.width / 2, canvas.height - 18);
+  return { id, kind: "template" as const, name, orientation, category, slots, canvasWidth: canvas.width, canvasHeight: canvas.height, imageUrl: canvas.toDataURL("image/png"), outputPreset: "4r" };
+}
+
+function sampleFrames(orientation: string) {
+  const stack = [0, 1, 2].map((i) => ({ x: 0.07, y: 0.04 + i * 0.29, w: 0.86, h: 0.27 }));
+  const grid = [0, 1, 2, 3].map((i) => ({ x: 0.06 + (i % 2) * 0.45, y: 0.05 + Math.floor(i / 2) * 0.43, w: 0.43, h: 0.41 }));
+  const wideGrid = [0, 1, 2].map((i) => ({ x: 0.04 + i * 0.315, y: 0.12, w: 0.29, h: 0.68 }));
+  if (orientation === "landscape") {
+    return [sampleFrame("sample-land-1", "Contoh Lanskap", "landscape", "#0f766e", "minimal", wideGrid), sampleFrame("sample-land-2", "Contoh Pesta", "landscape", "#be185d", "birthday", wideGrid)];
+  }
+  return [
+    sampleFrame("sample-port-1", "Contoh Putih", "portrait", "#334155", "minimal", stack),
+    sampleFrame("sample-port-2", "Contoh Kotak", "portrait", "#7c3aed", "minimal", grid),
+    sampleFrame("sample-port-3", "Contoh Pesta", "portrait", "#be185d", "birthday", stack),
+    sampleFrame("sample-port-4", "Contoh Hangat", "portrait", "#b45309", "birthday", grid),
+  ];
+}
 
 /** Called once from main.tsx when the app was opened as a preview frame. */
 export function installKioskPreview() {
@@ -243,6 +275,15 @@ export function installKioskPreview() {
           return new Response(JSON.stringify(SAMPLE_PACKAGES), { status: 200, headers: { "Content-Type": "application/json" } });
         })
         .catch(() => new Response(JSON.stringify(SAMPLE_PACKAGES), { status: 200, headers: { "Content-Type": "application/json" } }));
+    }
+    if (isApi && method === "GET" && /\/frames\?orientation=/.test(url)) {
+      const sample = () => new Response(JSON.stringify(sampleFrames(url.includes("landscape") ? "landscape" : "portrait")), { status: 200, headers: { "Content-Type": "application/json" } });
+      return realFetch(input, init)
+        .then(async (response) => {
+          const list = response.ok ? await response.clone().json().catch(() => null) : null;
+          return Array.isArray(list) && list.length > 0 ? response : sample();
+        })
+        .catch(sample);
     }
     return realFetch(input, init);
   };

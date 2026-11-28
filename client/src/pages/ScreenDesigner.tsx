@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
 import { useBoothConfig, useConfigSync } from "@/lib/boothConfigStore";
 import { api, isViewOnlyAdmin } from "@/lib/api";
 import { imageFileToDataUrl } from "@/lib/imageDownscale";
 import { pushToast } from "@/lib/toastStore";
+import { STEP_DEFS } from "@/lib/kioskFlow";
 import { PREVIEW_CONFIG_MESSAGE, PREVIEW_MESSAGE, PREVIEW_PING_MESSAGE, PREVIEW_READY_MESSAGE } from "@/lib/previewMode";
 import { Icon } from "@/components/kiosk/Icons";
 import { Amount, Chips, Color } from "@/components/BrandThemePanel";
@@ -12,6 +13,7 @@ import {
   MAX_BLOCKS,
   REPEATABLE_BLOCKS,
   SCREEN_SPECS,
+  TUTORIAL_STEPS,
   designWarnings,
   fitBox,
   sanitizeScreenDesign,
@@ -28,16 +30,16 @@ import {
 // draggable boxes lie on top of it: block geometry is in % of the screen, so the overlay always matches what is drawn.
 // Editing changes a draft kept in this browser; booths only get it on "Terbitkan".
 
-const CONFIG_KEY = { capture: "captureDesign", idle: "idleDesign", packages: "packagesDesign", payment: "paymentDesign", result: "resultDesign" } as const;
-const FIRST_SELECTED: Record<DesignScreen, string> = { capture: "shutter", idle: "start", packages: "packages", payment: "methods", result: "qr" };
+const CONFIG_KEY = { capture: "captureDesign", idle: "idleDesign", packages: "packagesDesign", orientation: "orientationDesign", tutorial: "tutorialDesign", payment: "paymentDesign", frame: "frameDesign", preview: "editDesign", result: "resultDesign" } as const;
+const FIRST_SELECTED: Record<DesignScreen, string> = { capture: "shutter", idle: "start", packages: "packages", orientation: "choices", tutorial: "steps", payment: "methods", frame: "frames", preview: "tools", result: "qr" };
 const draftKey = (screen: DesignScreen) => `studiodo-${screen}-draft`;
 const previousKey = (screen: DesignScreen) => `studiodo-${screen}-previous`;
-const LABELLED: readonly BlockType[] = ["shutter", "title", "text", "mirror", "continue", "headline", "subheadline", "start", "promo", "marquee", "back", "qr", "finish", "print", "send", "extra"];
-const TEXTUAL: readonly BlockType[] = ["shutter", "title", "text", "counter", "timer", "mode", "zoom", "mirror", "filter", "continue", "headline", "subheadline", "start", "promo", "marquee", "back", "qr", "finish", "print", "send", "extra", "countdown"];
-const WITH_ICON: readonly BlockType[] = ["shutter", "counter", "timer", "mirror", "filter", "start", "promo", "back", "finish", "print", "send", "extra"];
+const LABELLED: readonly BlockType[] = ["shutter", "title", "text", "mirror", "continue", "headline", "subheadline", "start", "promo", "marquee", "back", "qr", "finish", "print", "send", "extra", "next", "noframe"];
+const TEXTUAL: readonly BlockType[] = ["shutter", "title", "text", "counter", "timer", "mode", "zoom", "mirror", "filter", "continue", "headline", "subheadline", "start", "promo", "marquee", "back", "qr", "finish", "print", "send", "extra", "countdown", "next", "noframe"];
+const WITH_ICON: readonly BlockType[] = ["shutter", "counter", "timer", "mirror", "filter", "start", "promo", "back", "finish", "print", "send", "extra", "next", "noframe"];
 const ALIGNABLE: readonly BlockType[] = ["text", "headline", "subheadline", "promo", "logo", "banner", "title", "countdown"];
 // "packages" and "methods" have their own panels: their colors paint the cards, not a box.
-const UNSTYLED: readonly BlockType[] = ["live", "image", "video", "logo", "banner", "packages", "methods"];
+const UNSTYLED: readonly BlockType[] = ["live", "image", "video", "logo", "banner", "packages", "methods", "frames", "filters", "tabs", "tools", "choices", "steps"];
 
 const SCREENS = [
   { id: "tablet", label: "Tablet 10–11″ (1280×800)", long: 1280, short: 800 },
@@ -54,6 +56,9 @@ function freshDesign(screen: DesignScreen, template?: string): ScreenDesign {
   const apply = (list: ScreenBlock[]) => list.map((b) => (off.has(b.type) ? { ...b, hidden: true } : b));
   return { ...design, landscape: apply(design.landscape), portrait: apply(design.portrait) };
 }
+
+/** The screens in the order a customer meets them. */
+const SCREEN_ORDER: readonly DesignScreen[] = ["idle", "tutorial", "packages", "orientation", "payment", "frame", "capture", "preview", "result"];
 
 /** Properties that describe where a block is on ONE orientation; everything else is its look. */
 const GEOMETRY = new Set(["x", "y", "w", "h", "z", "hidden", "columns"]);
@@ -105,6 +110,7 @@ const ghostButton = "rounded-lg border border-fg/15 px-3 py-2 text-xs font-semib
 
 export default function ScreenDesigner({ screen }: { screen: DesignScreen }) {
   const spec = SCREEN_SPECS[screen];
+  const [, navigate] = useLocation();
   const configKey = CONFIG_KEY[screen];
   const config = useBoothConfig((s) => s.config);
   const update = useBoothConfig((s) => s.update);
@@ -456,9 +462,10 @@ export default function ScreenDesigner({ screen }: { screen: DesignScreen }) {
   const textual = selected && TEXTUAL.includes(selected.type);
   const styled = selected && !UNSTYLED.includes(selected.type);
   const placeholder: Partial<Record<BlockType, string>> = {
-    title: screen === "packages" ? config.packageHeadline || "Pilih Paket" : screen === "payment" ? config.paymentHeadline || "Pembayaran" : screen === "result" ? config.resultHeadline || "Hasil Foto" : config.captureHeadline || "Sesi Foto",
+    title: screen === "packages" ? config.packageHeadline || "Pilih Paket" : screen === "payment" ? config.paymentHeadline || "Pembayaran" : screen === "result" ? config.resultHeadline || "Hasil Foto" : screen === "frame" ? config.frameHeadline || "Pilih Frame" : screen === "preview" ? config.previewHeadline || "Edit Foto" : screen === "orientation" ? config.orientationHeadline || "Tampilan Kamera" : screen === "tutorial" ? "Cara menggunakan" : config.captureHeadline || "Sesi Foto",
+    next: screen === "preview" ? "Selesai & lanjut" : screen === "tutorial" ? "Mulai sekarang" : "Lanjut", noframe: "Tanpa frame",
     qr: "Scan & unduh", finish: "Mulai Sesi Baru", print: "Cetak foto", send: "Kirim hasil", extra: "Tambah cetak",
-    back: screen === "payment" ? "Kembali" : "Kembali ke awal", continue: "Lanjut ke hasil", shutter: "mis. JEPRET",
+    back: screen === "payment" || screen === "frame" ? "Kembali" : screen === "orientation" ? "Kembali ke pilih paket" : "Kembali ke awal", continue: "Lanjut ke hasil", shutter: "mis. JEPRET",
     headline: config.idleHeadline || "Judul besar", subheadline: config.idleSubheadline || "Subjudul",
     start: config.idleStartText || "Sentuh layar untuk mulai", promo: config.promoText || "Teks promo",
   };
@@ -468,11 +475,12 @@ export default function ScreenDesigner({ screen }: { screen: DesignScreen }) {
       <header className="flex flex-wrap items-center gap-3 border-b border-fg/10 bg-surface px-4 py-2.5">
         <Link href="/admin" className="flex items-center gap-1.5 text-sm font-medium text-fg/60 hover:text-fg"><Icon name="arrow-left" className="h-4 w-4" /> Kembali</Link>
         <h1 className="font-display text-lg font-semibold">UI Builder</h1>
-        <nav className="inline-flex rounded-lg border border-fg/10 bg-fg/[0.04] p-0.5 text-xs font-semibold" aria-label="Layar yang diatur">
-          {(Object.keys(SCREEN_SPECS) as DesignScreen[]).map((key) => (
-            <Link key={key} href={`/admin/ui-builder/${key}`} aria-current={screen === key ? "page" : undefined} className={`rounded-md px-3 py-1.5 transition ${screen === key ? "bg-accent text-white shadow-sm" : "text-fg/50 hover:text-fg"}`}>{SCREEN_SPECS[key].label}</Link>
-          ))}
-        </nav>
+        <label className="flex items-center gap-2 text-xs font-semibold text-fg/60">
+          Layar
+          <select value={screen} onChange={(event) => navigate(`/admin/ui-builder/${event.target.value}`)} className="rounded-lg border border-accent/50 bg-surface px-2.5 py-1.5 text-sm font-semibold text-fg">
+            {SCREEN_ORDER.map((key, index) => <option key={key} value={key}>{index + 1}. {SCREEN_SPECS[key].label}{config[CONFIG_KEY[key]]?.enabled ? " · aktif" : ""}</option>)}
+          </select>
+        </label>
         <div className="inline-flex rounded-lg border border-fg/10 bg-fg/[0.04] p-0.5 text-xs font-semibold">
           {(["landscape", "portrait"] as const).map((value) => (
             <button key={value} type="button" aria-pressed={orientation === value} onClick={() => setOrientation(value)} className={`rounded-md px-3 py-1.5 transition ${orientation === value ? "bg-surface text-fg shadow-sm" : "text-fg/50 hover:text-fg"}`}>{value === "landscape" ? "Lebar" : "Tegak"}</button>
@@ -531,7 +539,9 @@ export default function ScreenDesigner({ screen }: { screen: DesignScreen }) {
                 </li>
               ))}
             </ul>
-            {screen !== "idle" ? (
+            {screen === "tutorial" ? (
+              <p className="pt-1 text-[11px] leading-snug text-fg/45">Tutorial hanya tampil kalau diaktifkan di Flow Kiosk. Langkahnya mengikuti alur booth.</p>
+            ) : screen !== "idle" ? (
               <label className="flex items-center gap-2 pt-1 text-sm">
                 <input type="checkbox" checked={draft.showSteps} onChange={(event) => change("steps", (design) => ({ ...design, showSteps: event.target.checked }))} />
                 Penanda langkah di atas
@@ -759,6 +769,117 @@ export default function ScreenDesigner({ screen }: { screen: DesignScreen }) {
                 </>
               )}
 
+              {selected.type === "filters" && (
+                <p className="border-b border-fg/10 bg-fg/[0.04] px-4 py-3 text-xs leading-snug text-fg/60">Pilihan Potret / Lanskap dan kategori. Hanya yang memang ada di booth yang tampil, jadi blok ini bisa kosong. Warnanya mengikuti Tema bebas.</p>
+              )}
+              {selected.type === "back" && screen === "frame" && (
+                <p className="border-b border-fg/10 bg-fg/[0.04] px-4 py-3 text-xs leading-snug text-fg/60">Tombol ini hilang sendiri kalau pelanggan sudah membayar.</p>
+              )}
+              {selected.type === "frames" && (
+                <>
+                  <Section title="Susunan frame">
+                    <Chips<string> label="Jumlah kolom" value={selected.columns ? String(selected.columns) : undefined} onChange={(value) => patchBlock(selected.id, { columns: value ? Number(value) : undefined })} options={[{ value: undefined, label: "Otomatis" }, ...["2", "3", "4", "5", "6"].map((n) => ({ value: n, label: n }))]} />
+                    <label className="flex items-center gap-2 text-sm">
+                      <input type="checkbox" checked={!selected.hideDescription} onChange={(event) => patchBlock(selected.id, { hideDescription: event.target.checked ? undefined : true })} />
+                      Tampilkan nama frame
+                    </label>
+                    <p className="text-[11px] leading-snug text-fg/45">Frame diambil dari Kelola Frame. Di kanvas ini dipakai frame contoh kalau perangkat belum punya frame.</p>
+                  </Section>
+                  <Section title="Kartu frame">
+                    <Color label="Warna kartu" unset="Bawaan" value={selected.bg} onChange={(bg) => patchBlock(selected.id, { bg })} />
+                    {selected.bg && <Amount unsetLabel="Bawaan" label="Kepekatan kartu" unit="%" value={selected.bgOpacity} fallback={100} min={0} max={100} onChange={(bgOpacity) => patchBlock(selected.id, { bgOpacity })} />}
+                    <Color label="Warna nama frame" unset="Bawaan" value={selected.color} onChange={(color) => patchBlock(selected.id, { color })} />
+                    <Color label="Warna tanda terpilih" unset="Bawaan" value={selected.priceColor} onChange={(priceColor) => patchBlock(selected.id, { priceColor })} />
+                    <Color label="Warna garis kartu" unset="Bawaan" value={selected.border} onChange={(border) => patchBlock(selected.id, { border })} />
+                    <Amount unsetLabel="Bawaan" label="Tebal garis kartu" value={selected.borderWidth} fallback={1} min={0} max={12} onChange={(borderWidth) => patchBlock(selected.id, { borderWidth })} />
+                    <Amount unsetLabel="Bawaan" label="Sudut kartu" value={selected.radius} fallback={20} min={0} max={60} onChange={(radius) => patchBlock(selected.id, { radius })} />
+                  </Section>
+                </>
+              )}
+
+              {(selected.type === "tabs" || selected.type === "tools") && (
+                <p className="border-b border-fg/10 bg-fg/[0.04] px-4 py-3 text-xs leading-snug text-fg/60">
+                  {selected.type === "tabs" ? "Alat yang tampil mengikuti fitur booth (stiker, filter, warna, ganti frame). Tombolnya menyusun diri sesuai bentuk blok: berderet kalau lebar, bertumpuk kalau tinggi." : "Isi panel mengikuti alat yang dipilih pelanggan."} Warnanya mengikuti <b>Tema bebas</b>.
+                </p>
+              )}
+              {selected.type === "options" && (
+                <p className="border-b border-fg/10 bg-fg/[0.04] px-4 py-3 text-xs leading-snug text-fg/60">Berisi pilihan hasil Mirror / Asli dan tombol Ulangi foto (kalau fitur ulangi aktif).</p>
+              )}
+              {selected.type === "preview" && screen === "preview" && (
+                <p className="border-b border-fg/10 bg-fg/[0.04] px-4 py-3 text-xs leading-snug text-fg/60">Foto di blok ini bisa digeser dan dicubit pelanggan, jadi jangan ditutupi blok lain.</p>
+              )}
+
+              {selected.type === "choices" && (
+                <>
+                  <Section title="Susunan pilihan">
+                    <Chips<"grid" | "list"> label="Tampilan" value={selected.cardLayout === "list" ? "list" : undefined} onChange={(cardLayout) => patchBlock(selected.id, { cardLayout })} options={[{ value: undefined, label: "Berdampingan" }, { value: "list", label: "Bertumpuk" }]} />
+                    {([["hideImage", "Gambar contoh"], ["hideDescription", "Penjelasan"], ["hideFeatures", "Label “Disarankan”"]] as const).map(([key, label]) => (
+                      <label key={key} className="flex items-center gap-2 text-sm">
+                        <input type="checkbox" checked={!selected[key]} onChange={(event) => patchBlock(selected.id, { [key]: event.target.checked ? undefined : true })} />
+                        {label}
+                      </label>
+                    ))}
+                  </Section>
+                  <Section title="Tulisan">
+                    {([["mirrorLabel", "Pilihan cermin", "Seperti cermin"], ["normalLabel", "Pilihan normal", "Normal"], ["label", "Tombol", "Pilih"]] as const).map(([key, label, hint]) => (
+                      <label key={key} className="block text-xs font-medium text-fg/55">
+                        {label}
+                        <input maxLength={80} value={selected[key] ?? ""} placeholder={hint} onChange={(event) => patchBlock(selected.id, { [key]: event.target.value || undefined })} className="mt-1 w-full rounded-lg border border-fg/15 bg-surface px-2.5 py-2 text-sm" />
+                      </label>
+                    ))}
+                  </Section>
+                  <Section title="Warna kartu & tombol">
+                    <Color label="Warna kartu" unset="Bawaan" value={selected.bg} onChange={(bg) => patchBlock(selected.id, { bg })} />
+                    <Color label="Warna tulisan kartu" unset="Bawaan" value={selected.color} onChange={(color) => patchBlock(selected.id, { color })} />
+                    <Color label="Warna garis kartu" unset="Bawaan" value={selected.border} onChange={(border) => patchBlock(selected.id, { border })} />
+                    <Amount unsetLabel="Bawaan" label="Sudut kartu" value={selected.radius} fallback={28} min={0} max={60} onChange={(radius) => patchBlock(selected.id, { radius })} />
+                    <Color label="Warna tombol" unset="Bawaan" value={selected.buttonBg} onChange={(buttonBg) => patchBlock(selected.id, { buttonBg })} />
+                    <Color label="Warna tulisan tombol" unset="Bawaan" value={selected.buttonColor} onChange={(buttonColor) => patchBlock(selected.id, { buttonColor })} />
+                    <Amount unsetLabel="Bawaan" label="Sudut tombol" value={selected.buttonRadius} fallback={14} min={0} max={60} onChange={(buttonRadius) => patchBlock(selected.id, { buttonRadius })} />
+                  </Section>
+                </>
+              )}
+
+              {selected.type === "steps" && (
+                <>
+                  <Section title="Susunan langkah">
+                    <Chips<"grid" | "list"> label="Tampilan" value={selected.cardLayout === "list" ? "list" : undefined} onChange={(cardLayout) => patchBlock(selected.id, { cardLayout })} options={[{ value: undefined, label: "Kartu" }, { value: "list", label: "Daftar" }]} />
+                    {selected.cardLayout !== "list" && <Chips<string> label="Jumlah kolom" value={selected.columns ? String(selected.columns) : undefined} onChange={(value) => patchBlock(selected.id, { columns: value ? Number(value) : undefined })} options={[{ value: undefined, label: "Otomatis" }, ...["2", "3", "4", "6"].map((n) => ({ value: n, label: n }))]} />}
+                    {([["hideImage", "Ikon"], ["hideFeatures", "Nomor langkah"], ["hideDescription", "Penjelasan"]] as const).map(([key, label]) => (
+                      <label key={key} className="flex items-center gap-2 text-sm">
+                        <input type="checkbox" checked={!selected[key]} onChange={(event) => patchBlock(selected.id, { [key]: event.target.checked ? undefined : true })} />
+                        {label}
+                      </label>
+                    ))}
+                  </Section>
+                  <Section title="Warna kartu">
+                    <Color label="Warna kartu" unset="Bawaan" value={selected.bg} onChange={(bg) => patchBlock(selected.id, { bg })} />
+                    <Color label="Warna tulisan kartu" unset="Bawaan" value={selected.color} onChange={(color) => patchBlock(selected.id, { color })} />
+                    <Color label="Warna ikon & nomor" unset="Bawaan" value={selected.priceColor} onChange={(priceColor) => patchBlock(selected.id, { priceColor })} />
+                    <Color label="Warna garis kartu" unset="Bawaan" value={selected.border} onChange={(border) => patchBlock(selected.id, { border })} />
+                    <Amount unsetLabel="Bawaan" label="Sudut kartu" value={selected.radius} fallback={24} min={0} max={60} onChange={(radius) => patchBlock(selected.id, { radius })} />
+                  </Section>
+                  <Section title="Tulisan tiap langkah">
+                    <p className="text-[11px] leading-snug text-fg/45">Kosongkan untuk memakai tulisan bawaan.</p>
+                    {TUTORIAL_STEPS.map((step) => {
+                      const set = (field: "stepTitles" | "stepTexts", value: string) => {
+                        const next = { ...selected[field] };
+                        if (value) next[step] = value;
+                        else delete next[step];
+                        patchBlock(selected.id, { [field]: Object.keys(next).length ? next : undefined });
+                      };
+                      return (
+                        <fieldset key={step} className="space-y-1.5 rounded-lg border border-fg/10 p-2">
+                          <legend className="px-1 text-xs font-semibold text-fg/60">{STEP_DEFS[step].label}</legend>
+                          <input aria-label={`Judul ${STEP_DEFS[step].label}`} maxLength={80} value={selected.stepTitles?.[step] ?? ""} placeholder="Judul" onChange={(event) => set("stepTitles", event.target.value)} className="w-full rounded-lg border border-fg/15 bg-surface px-2.5 py-1.5 text-sm" />
+                          <input aria-label={`Penjelasan ${STEP_DEFS[step].label}`} maxLength={80} value={selected.stepTexts?.[step] ?? ""} placeholder="Penjelasan" onChange={(event) => set("stepTexts", event.target.value)} className="w-full rounded-lg border border-fg/15 bg-surface px-2.5 py-1.5 text-sm" />
+                        </fieldset>
+                      );
+                    })}
+                  </Section>
+                </>
+              )}
+
               {selected.type === "total" && (
                 <Section title="Warna harga">
                   <Color label="Warna angka total" unset="Bawaan" value={selected.priceColor} onChange={(priceColor) => patchBlock(selected.id, { priceColor })} />
@@ -782,7 +903,7 @@ export default function ScreenDesigner({ screen }: { screen: DesignScreen }) {
                 </Section>
               )}
 
-              {selected.type === "title" && (screen === "payment" || screen === "result") && (
+              {selected.type === "title" && (screen === "payment" || screen === "result" || screen === "frame" || screen === "orientation" || screen === "tutorial") && (
                 <Section title="Penjelasan">
                   <label className="flex items-center gap-2 text-sm">
                     <input type="checkbox" checked={!selected.hideDescription} onChange={(event) => patchBlock(selected.id, { hideDescription: event.target.checked ? undefined : true })} />
