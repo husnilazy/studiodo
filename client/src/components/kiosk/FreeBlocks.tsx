@@ -93,6 +93,31 @@ function Marquee({ block }: { block: ScreenBlock }) {
   );
 }
 
+export function TitleBlock({ block, text, subtitle }: { block: ScreenBlock; text: string; subtitle?: string }) {
+  return (
+    <div className="flex h-full w-full flex-col justify-center overflow-hidden" style={{ ...surface(block, { bg: "transparent", color: "var(--kiosk-text)", radius: 12 }), textAlign: block.align ?? "center" }}>
+      <span className="line-clamp-2 px-1 font-display font-semibold leading-tight tracking-tight" style={{ fontSize: textSize(block, subtitle ? 44 : 62, 9) }}>{block.label ?? text}</span>
+      {subtitle && <span className="line-clamp-2 px-1 leading-snug" style={{ fontSize: textSize(block, 18, 3.4), opacity: 0.68 }}>{subtitle}</span>}
+    </div>
+  );
+}
+
+/** `fixedLabel` replaces the tenant's own wording when the button means something else at that moment. */
+export function BackBlock({ block, text, fixedLabel, onBack }: { block: ScreenBlock; text: string; fixedLabel?: string; onBack: () => void }) {
+  const styled = isStyled(block);
+  return (
+    <button
+      type="button"
+      onClick={onBack}
+      className={`flex h-full w-full items-center justify-center gap-[0.4em] overflow-hidden font-semibold ${styled ? "" : "k-btn !min-h-0 !py-0"}`}
+      style={{ ...(styled ? surface(block, { bg: "var(--kiosk-surface)", color: "var(--kiosk-text)", radius: 999 }) : null), fontSize: textSize(block, 36, 11), paddingInline: "4cqw" }}
+    >
+      {!block.hideIcon && <span className="flex shrink-0" style={{ width: "1.2em" }}><Icon name="arrow-left" className="h-auto w-full" /></span>}
+      <span className="truncate">{fixedLabel ?? block.label ?? text}</span>
+    </button>
+  );
+}
+
 /** The tenant's own blocks. Returns null for every other type. */
 export function CustomBlockContent({ block }: { block: ScreenBlock }) {
   switch (block.type) {

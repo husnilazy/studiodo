@@ -140,7 +140,7 @@ function AnimatedRoutes() {
           <Route path="/admin/customers">{() => { window.location.hash = "#/admin"; return null; }}</Route>
           <Route path="/admin/frames">{() => <AdminAuthGate><FrameManagement /></AdminAuthGate>}</Route>
           <Route path="/admin/customizer">{() => { window.location.hash = "#/admin"; return null; }}</Route>
-          <Route path="/admin/ui-builder/:screen?">{(params) => { const screen = params.screen === "capture" ? "capture" : "idle"; return <AdminAuthGate><ScreenDesigner key={screen} screen={screen} /></AdminAuthGate>; }}</Route>
+          <Route path="/admin/ui-builder/:screen?">{(params) => { const screen = params.screen === "capture" || params.screen === "packages" || params.screen === "payment" || params.screen === "result" ? params.screen : "idle"; return <AdminAuthGate><ScreenDesigner key={screen} screen={screen} /></AdminAuthGate>; }}</Route>
           <Route path="/admin/screen-builder/:screenKey">{(params) => <AdminAuthGate><ScreenBuilder screenKey={params.screenKey} /></AdminAuthGate>}</Route>
           <Route path="/__builder/:screenKey">{(params) => (IS_KIOSK_PREVIEW ? <BuilderFrame screenKey={params.screenKey} /> : null)}</Route>
           <Route path="/superadmin" component={SuperadminDashboard} />

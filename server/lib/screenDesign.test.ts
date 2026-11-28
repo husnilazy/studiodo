@@ -80,6 +80,15 @@ describe("helpers", () => {
   });
 });
 
+describe("unreadable colors", () => {
+  it("warns when the total or a button can hardly be read, and not otherwise", () => {
+    const paint = (extra: object) => templateDesign("payment").landscape.map((b) => (b.type === "total" ? { ...b, ...extra } : b));
+    expect(designWarnings(paint({ bg: "#111827", priceColor: "#1F2937" }), 1280, 800).map((w) => w.message)).toEqual(["Warna harga/ikon di total harga sulit dibaca di warna latarnya."]);
+    expect(designWarnings(paint({ bg: "#111827", color: "#F9FAFB", priceColor: "#FACC15" }), 1280, 800)).toEqual([]);
+    expect(designWarnings(paint({ buttonBg: "#FFFFFF", buttonColor: "#FFFFFF" }), 1280, 800)).toHaveLength(1);
+  });
+});
+
 describe("start screen", () => {
   it("keeps its own blocks, rejects photo session blocks and always has a start button", () => {
     const design = sanitizeIdleDesign({

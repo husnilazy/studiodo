@@ -9,6 +9,9 @@
 export const BLOCK_TYPES = [
   "live", "shutter", "photos", "title", "counter", "timer", "mode", "zoom", "mirror", "filter", "continue", // photo session
   "logo", "headline", "subheadline", "start", "promo", "banner", // start screen
+  "packages", "back", // package picker ("back" is shared with payment)
+  "total", "methods", // payment
+  "preview", "qr", "finish", "print", "send", "extra", "countdown", // result
   "text", "image", "video", "marquee", // own blocks, any screen
 ] as const;
 export type BlockType = (typeof BLOCK_TYPES)[number];
@@ -53,13 +56,27 @@ export interface ScreenBlock {
   /** Photo list columns; 0 = automatic. */
   columns?: number;
   hideIcon?: boolean;
+  // Package list: the block's own colors, border and radius paint each package card; these add the rest.
+  /** Unset = the layout that belongs to the kiosk style. */
+  cardLayout?: "grid" | "list" | "carousel";
+  priceColor?: string;
+  buttonBg?: string;
+  buttonColor?: string;
+  buttonRadius?: number;
+  hideImage?: boolean;
+  hideDescription?: boolean;
+  hideFeatures?: boolean;
+  // Payment choices: own names for the three ways to pay.
+  qrisLabel?: string;
+  voucherLabel?: string;
+  cashLabel?: string;
 }
 
-export type DesignScreen = "capture" | "idle";
+export type DesignScreen = "capture" | "idle" | "packages" | "payment" | "result";
 
 export interface ScreenDesign {
   enabled: boolean;
-  /** Photo session: the step indicator at the top of the screen. */
+  /** The step indicator at the top of the screen. */
   showSteps: boolean;
   /** Start screen: a tap anywhere starts, not only the start button. */
   tapAnywhere?: boolean;
@@ -91,6 +108,17 @@ export const BLOCK_LABEL: Record<BlockType, string> = {
   image: "Gambar",
   video: "Video",
   marquee: "Teks berjalan",
+  packages: "Daftar paket",
+  back: "Tombol kembali",
+  total: "Total harga",
+  methods: "Pilihan bayar",
+  preview: "Hasil foto",
+  qr: "Kode QR",
+  finish: "Mulai sesi baru",
+  print: "Tombol cetak",
+  send: "Kirim hasil",
+  extra: "Tambah cetak",
+  countdown: "Hitung mundur",
 };
 
 /** These may appear any number of times, on any screen; every other block exists at most once. */
@@ -168,6 +196,69 @@ const IDLE_TEMPLATES: Record<string, Template> = {
   },
 };
 
+const PACKAGE_TEMPLATES: Record<string, Template> = {
+  center: {
+    label: "Judul di atas",
+    hint: "Judul, daftar paket, tombol kembali di bawah",
+    landscape: { title: [15, 9, 70, 10], packages: [3, 20.5, 94, 67], back: [37, 89, 26, 9] },
+    portrait: { title: [8, 7, 84, 7], packages: [3, 15.5, 94, 73], back: [24, 90.5, 52, 6] },
+  },
+  side: {
+    label: "Judul di samping",
+    hint: "Judul dan tombol kembali di kiri, paket di kanan",
+    landscape: { title: [2.5, 11, 26, 18, 2, { align: "left" }], packages: [30, 10, 68, 88], back: [2.5, 87, 22, 10] },
+    portrait: { title: [5, 7, 90, 7, 2, { align: "left" }], packages: [3, 15, 94, 76], back: [5, 92.5, 50, 5.5] },
+  },
+  wide: {
+    label: "Paket penuh",
+    hint: "Daftar paket seluas mungkin",
+    landscape: { title: [3, 9, 55, 8, 2, { align: "left" }], back: [76, 9, 21, 8], packages: [2, 18.5, 96, 80] },
+    portrait: { title: [4, 7, 58, 6, 2, { align: "left" }], back: [65, 7.2, 31, 5.6], packages: [3, 14, 94, 84.5] },
+  },
+};
+
+const PAYMENT_TEMPLATES: Record<string, Template> = {
+  center: {
+    label: "Di tengah",
+    hint: "Judul, total, lalu pilihan bayar",
+    landscape: { title: [15, 9, 70, 13], total: [33, 23, 34, 15], methods: [3, 40, 94, 48], back: [37, 89.5, 26, 8.5] },
+    portrait: { title: [6, 7, 88, 10], total: [18, 18.5, 64, 10], methods: [4, 30, 92, 59], back: [24, 90.5, 52, 6] },
+  },
+  side: {
+    label: "Total di samping",
+    hint: "Judul dan total di kiri, pilihan bayar di kanan",
+    landscape: { title: [3, 11, 31, 18, 2, { align: "left" }], total: [3, 33, 31, 24], methods: [37, 10, 60, 87], back: [3, 86.5, 24, 10] },
+    portrait: { title: [5, 7, 90, 10, 2, { align: "left" }], total: [5, 18.5, 90, 11], methods: [4, 31, 92, 60], back: [5, 92.5, 55, 5.5] },
+  },
+};
+
+const RESULT_TEMPLATES: Record<string, Template> = {
+  split: {
+    label: "Foto dan QR",
+    hint: "Hasil foto di kiri atau atas, QR dan tombol di sampingnya",
+    landscape: {
+      title: [3, 9, 46, 12, 2, { align: "left" }], countdown: [51, 10.5, 23, 7], finish: [76, 9.5, 21, 9], preview: [3, 22, 58, 75],
+      qr: [63, 22, 34, 49], print: [63, 72.5, 34, 11], send: [63, 85, 16.5, 12], extra: [80.5, 85, 16.5, 12],
+    },
+    portrait: {
+      title: [5, 7, 55, 7.5, 2, { align: "left" }], finish: [62, 7.5, 33, 6], countdown: [62, 14, 33, 3], preview: [5, 18, 90, 40.5],
+      qr: [5, 59.5, 90, 27.5], print: [5, 87.5, 90, 5.5], send: [5, 94, 44, 5], extra: [51, 94, 44, 5],
+    },
+  },
+  scan: {
+    label: "QR besar",
+    hint: "Ajak pelanggan memindai: QR dibuat paling menonjol",
+    landscape: {
+      title: [3, 9, 46, 11, 2, { align: "left" }], countdown: [51, 10, 23, 7], finish: [76, 9, 21, 9], preview: [3, 22, 45, 75],
+      qr: [50, 22, 47, 60], print: [50, 84, 23, 13], send: [74.5, 84, 11, 13], extra: [86, 84, 11, 13],
+    },
+    portrait: {
+      title: [5, 7, 55, 7.5, 2, { align: "left" }], finish: [62, 7.5, 33, 6], countdown: [62, 14, 33, 3], preview: [8, 18, 84, 34],
+      qr: [5, 53.5, 90, 33], print: [5, 87.5, 90, 5.5], send: [5, 94, 44, 5], extra: [51, 94, 44, 5],
+    },
+  },
+};
+
 const CAPTURE_TEMPLATES: Record<string, Template> = {
   panel: { label: "Panel samping", hint: "Kamera besar, kontrol di samping atau di bawah", ...CAPTURE_BOXES.panel },
   fullscreen: { label: "Layar penuh", hint: "Live view memenuhi layar, tombol melayang", ...CAPTURE_BOXES.fullscreen },
@@ -194,6 +285,32 @@ export const SCREEN_SPECS: Record<DesignScreen, ScreenSpec> = {
     templates: IDLE_TEMPLATES,
     base: "center",
     extras: { showSteps: false, tapAnywhere: true, coverDim: 30 },
+  },
+  packages: {
+    label: "Pilih paket",
+    types: ["title", "packages", "back"],
+    required: ["packages", "back"],
+    templates: PACKAGE_TEMPLATES,
+    base: "center",
+    extras: { showSteps: true },
+  },
+  payment: {
+    label: "Pembayaran",
+    types: ["title", "total", "methods", "back"],
+    // The customer must always see what they pay, be able to pay, and be able to step back.
+    required: ["total", "methods", "back"],
+    templates: PAYMENT_TEMPLATES,
+    base: "center",
+    extras: { showSteps: true },
+  },
+  result: {
+    label: "Hasil",
+    types: ["title", "preview", "qr", "finish", "print", "send", "extra", "countdown"],
+    // The photo, the download code, printing (the only way to print when auto-print is off) and the way back.
+    required: ["preview", "qr", "finish", "print"],
+    templates: RESULT_TEMPLATES,
+    base: "split",
+    extras: { showSteps: true },
   },
   capture: {
     label: "Sesi foto",
@@ -245,6 +362,8 @@ export function fitBox(box: { x: number; y: number; w: number; h: number }) {
   return { w, h, x: round1(clampNumber(box.x, 0, 100 - w)), y: round1(clampNumber(box.y, 0, 100 - h)) };
 }
 
+const words = (value: unknown) => (typeof value === "string" && value !== "" ? value.slice(0, 80) : undefined);
+
 function sanitizeBlock(raw: unknown, screen: DesignScreen): ScreenBlock | null {
   if (!isObj(raw)) return null;
   const type = BLOCK_TYPES.find((t) => t === raw.type && (SCREEN_SPECS[screen].types.includes(t) || REPEATABLE_BLOCKS.includes(t)));
@@ -261,7 +380,7 @@ function sanitizeBlock(raw: unknown, screen: DesignScreen): ScreenBlock | null {
     border: hex(raw.border),
     borderWidth: num(raw.borderWidth, 0, 12),
     radius: num(raw.radius, 0, 200),
-    label: typeof raw.label === "string" && raw.label !== "" ? raw.label.slice(0, 80) : undefined,
+    label: words(raw.label),
     textScale: num(raw.textScale, 40, 300),
     shape: SHAPES.find((s) => s === raw.shape),
     fit: raw.fit === "cover" || raw.fit === "contain" ? raw.fit : undefined,
@@ -272,6 +391,17 @@ function sanitizeBlock(raw: unknown, screen: DesignScreen): ScreenBlock | null {
     reverse: raw.reverse === true ? true : undefined,
     columns: num(raw.columns, 0, 6),
     hideIcon: raw.hideIcon === true ? true : undefined,
+    cardLayout: raw.cardLayout === "grid" || raw.cardLayout === "list" || raw.cardLayout === "carousel" ? raw.cardLayout : undefined,
+    priceColor: hex(raw.priceColor),
+    buttonBg: hex(raw.buttonBg),
+    buttonColor: hex(raw.buttonColor),
+    buttonRadius: num(raw.buttonRadius, 0, 60),
+    hideImage: raw.hideImage === true ? true : undefined,
+    hideDescription: raw.hideDescription === true ? true : undefined,
+    hideFeatures: raw.hideFeatures === true ? true : undefined,
+    qrisLabel: words(raw.qrisLabel),
+    voucherLabel: words(raw.voucherLabel),
+    cashLabel: words(raw.cashLabel),
   };
   for (const [key, value] of Object.entries(optional)) if (value !== undefined) (block as unknown as Obj)[key] = value;
   return block;
@@ -321,12 +451,25 @@ export function photoColumns(count: number, width: number, height: number): numb
   return best;
 }
 
-const PRESSABLE: readonly BlockType[] = ["shutter", "start", "mode", "zoom", "mirror", "filter", "continue"];
+const PRESSABLE: readonly BlockType[] = ["shutter", "start", "back", "finish", "print", "send", "extra", "mode", "zoom", "mirror", "filter", "continue"];
 /** The block each screen is about: nothing may lie on top of it. */
-const MAIN_ACTION: readonly BlockType[] = ["shutter", "start"];
+const MAIN_ACTION: readonly BlockType[] = ["shutter", "start", "packages", "methods", "qr", "finish"];
 /** Blocks made of words: two of them on the same spot cannot be read. */
-const WORDS: readonly BlockType[] = ["logo", "headline", "subheadline", "promo", "title", "text", "marquee"];
+const WORDS: readonly BlockType[] = ["logo", "headline", "subheadline", "promo", "title", "total", "countdown", "text", "marquee"];
 const overlaps = (a: ScreenBlock, b: ScreenBlock) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+/** WCAG contrast of two #RRGGBB colors: 1 = the same, 21 = black on white. */
+export function contrastRatio(a: string, b: string): number {
+  const luminance = (color: string) => {
+    const [r, g, bl] = [1, 3, 5].map((i) => {
+      const v = parseInt(color.slice(i, i + 2), 16) / 255;
+      return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+  };
+  const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (light + 0.05) / (dark + 0.05);
+}
 
 /** Problems a customer would run into on a screen of the given size (CSS px). */
 export function designWarnings(blocks: ScreenBlock[], width: number, height: number): { id: string; message: string }[] {
@@ -338,7 +481,20 @@ export function designWarnings(blocks: ScreenBlock[], width: number, height: num
     if (block.type === "shutter" && short < 80) warnings.push({ id: block.id, message: "Tombol jepret terlalu kecil untuk ditekan dengan mudah (minimal 80 px)." });
     else if (block.type === "start" && short < 56) warnings.push({ id: block.id, message: "Tombol mulai terlalu kecil untuk ditekan dengan mudah (minimal 56 px)." });
     else if (PRESSABLE.includes(block.type) && short < 40) warnings.push({ id: block.id, message: `${BLOCK_LABEL[block.type]} terlalu kecil untuk jari (minimal 40 px).` });
+    if (block.type === "packages" && (block.w * block.h) / 10000 < 0.35) warnings.push({ id: block.id, message: "Area daftar paket sempit, pelanggan harus banyak menggeser." });
+    if (block.type === "methods" && (block.w * block.h) / 10000 < 0.3) warnings.push({ id: block.id, message: "Area pilihan bayar sempit, pelanggan harus banyak menggeser." });
+    if (block.type === "qr" && short < 200) warnings.push({ id: block.id, message: "Kode QR terlalu kecil untuk dipindai dengan nyaman (blok minimal 200 px)." });
+    if (block.type === "preview" && (block.w * block.h) / 10000 < 0.2) warnings.push({ id: block.id, message: "Hasil foto tampil sangat kecil." });
     if (block.type === "live" && (block.w * block.h) / 10000 < 0.2) warnings.push({ id: block.id, message: "Live view sangat kecil, pelanggan sulit melihat posenya." });
+  }
+  // Only colors the tenant chose on the same block can be compared; a see-through background cannot.
+  for (const block of visible) {
+    const name = BLOCK_LABEL[block.type].toLowerCase();
+    const solid = block.bg && (block.bgOpacity ?? 100) >= 70 ? block.bg : null;
+    const unreadable = (front: string | undefined, back: string | null | undefined) => Boolean(front && back && contrastRatio(front, back) < 3);
+    if (unreadable(block.color, solid)) warnings.push({ id: block.id, message: `Tulisan di ${name} sulit dibaca di warna latarnya.` });
+    if (unreadable(block.priceColor, solid)) warnings.push({ id: block.id, message: `Warna harga/ikon di ${name} sulit dibaca di warna latarnya.` });
+    if (unreadable(block.buttonColor, block.buttonBg)) warnings.push({ id: block.id, message: `Tulisan tombol di ${name} sulit dibaca.` });
   }
   for (const action of visible.filter((b) => MAIN_ACTION.includes(b.type))) {
     // "continue" only shows once the photos are taken, so it may share the shutter's place.
@@ -358,4 +514,7 @@ export function designWarnings(blocks: ScreenBlock[], width: number, height: num
 }
 
 export const sanitizeCaptureDesign = (value: unknown) => sanitizeScreenDesign("capture", value);
+export const sanitizePackagesDesign = (value: unknown) => sanitizeScreenDesign("packages", value);
+export const sanitizePaymentDesign = (value: unknown) => sanitizeScreenDesign("payment", value);
+export const sanitizeResultDesign = (value: unknown) => sanitizeScreenDesign("result", value);
 export const sanitizeIdleDesign = (value: unknown) => sanitizeScreenDesign("idle", value);

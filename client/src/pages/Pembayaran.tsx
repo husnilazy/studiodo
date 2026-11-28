@@ -18,6 +18,7 @@ import { Icon } from "@/components/kiosk/Icons";
 import { PinPad } from "@/components/OperatorConsole";
 import { useKeyboardAvoid } from "@/lib/useKeyboardAvoid";
 import { CUSTOM_FRAME_LOCK } from "@/lib/templateStore";
+import FreePaymentLayout, { paySkin, type PaySkin } from "@/components/kiosk/FreePaymentLayout";
 
 type Mode = "choose" | "voucher" | "qris";
 
@@ -368,26 +369,18 @@ export default function Pembayaran() {
   // The server session is created in the background when this screen opens. Tapping a payment option before it exists used
   // to do nothing at all (or, for free packages, silently skip marking the session as paid). Wait for it instead.
   const sessionReady = Boolean(sessionId);
-  const methodCard = "glass-panel kinetic-card-hover group disabled:pointer-events-none disabled:opacity-50 flex w-[clamp(14rem,24vw,18rem)] flex-col items-center gap-4 rounded-[2rem] p-8 text-center hover:border-accent/60";
   const methodIcon = "flex h-16 w-16 items-center justify-center rounded-2xl bg-accent/12 text-accent transition group-hover:scale-110";
 
-  return (
-    <ScreenLayoutBoundary screenKey="payment">
-      <KioskPage step="payment">
-        <ScreenTitle
-          title={boothConfig.paymentHeadline || "Pembayaran"}
-          subtitle={mode === "voucher" ? "Masukkan kode voucher atau invoice cash dari petugas." : isFreePackage || eventFreeEntryActive ? "Tidak ada yang perlu dibayar. Langsung berfoto!" : "Pilih cara bayar yang paling nyaman buatmu."}
-        />
+  // A painted card or button drops the shared classes: the brand theme styles those with !important and would win.
+  const mainButton = (skin: PaySkin | undefined, extra: string) =>
+    skin?.button ? `inline-flex min-h-[3.25rem] items-center justify-center gap-2 px-8 py-3 font-semibold shadow-lg disabled:opacity-50 ${extra}` : `k-btn k-btn-accent ${extra}`;
 
-        {/* Order summary — customers kept asking "what am I paying for?" */}
-        <Positionable id="total-price" type="text" label="Total Harga">
-          <div className="glass-panel flex min-w-[18rem] flex-col items-center gap-1 rounded-3xl px-10 py-5 text-center">
-            <span className="text-xs font-bold uppercase tracking-wider text-muted">{selectedPackage?.name ?? "Paket"}{selectedExtras.length > 0 ? ` + ${selectedExtras.map((e) => e.name).join(", ")}` : ""}</span>
-            <span className="font-display text-4xl font-semibold tracking-tight text-accent md:text-5xl">{payableAmount === 0 ? "Gratis" : rupiah(payableAmount)}</span>
-            {payableAmount !== totalAmount && totalAmount > 0 && <span className="text-xs text-muted line-through">{rupiah(totalAmount)}</span>}
-          </div>
-        </Positionable>
-
+  /** Everything the customer pays with, used by the built-in screen and the free layout. */
+  const paymentChoices = (skin?: PaySkin) => {
+    const layout = skin?.rows ? "w-full flex-row items-center gap-5 rounded-3xl p-5 text-left [&>span:nth-child(2)]:flex-1" : "w-[clamp(14rem,24vw,18rem)] flex-col items-center gap-4 rounded-[2rem] p-8 text-center";
+    const cardClass = `${skin?.card ? "shadow-lg border" : "glass-panel"} kinetic-card-hover group disabled:pointer-events-none disabled:opacity-50 flex hover:border-accent/60 ${layout}`;
+    return (
+      <>
         {eventFreeEntryActive && (
           <div className="max-w-xl rounded-2xl border border-emerald-400/30 bg-emerald-500/10 px-6 py-4 text-center text-emerald-700">
             <p className="text-xs font-bold uppercase tracking-[0.2em]">{boothConfig.eventName || "Event"}</p>
@@ -397,9 +390,9 @@ export default function Pembayaran() {
         )}
 
         {mode === "choose" && (isFreePackage || eventFreeEntryActive) && (
-          <button type="button" onClick={isFreePackage ? startFree : startQris} disabled={!sessionReady} className="k-btn k-btn-accent k-btn-lg">
+          <button type="button" onClick={isFreePackage ? startFree : startQris} disabled={!sessionReady} className={mainButton(skin, "k-btn-lg")} style={skin?.button}>
             {sessionReady ? <Icon name="camera" className="h-6 w-6" /> : <Spinner className="h-5 w-5 !border-white/40 !border-t-white" />}
-            {sessionReady ? "Mulai berfoto" : "Menyiapkan sesi…"}
+            {sessionReady ? skin?.startLabel ?? "Mulai berfoto" : "Menyiapkan sesi…"}
           </button>
         )}
 
@@ -409,26 +402,26 @@ export default function Pembayaran() {
 
         {mode === "choose" && !isFreePackage && !eventFreeEntryActive && (
           <Positionable id="choose-buttons" type="system-button" label="Pilihan Metode Bayar">
-            <div className="flex flex-wrap justify-center gap-5">
-              <button type="button" onClick={startQris} disabled={!sessionReady} className={methodCard}>
-                <span className={methodIcon}><Icon name="qr" className="h-8 w-8" /></span>
-                <span className="font-display text-2xl font-semibold">Bayar dengan QRIS</span>
-                <span className="k-desc text-sm text-muted">Scan pakai GoPay, OVO, DANA, m-banking, atau e-wallet lain.</span>
+            <div className={skin?.rows ? "flex w-full max-w-2xl flex-col gap-3" : "flex flex-wrap justify-center gap-5"}>
+              <button type="button" onClick={startQris} disabled={!sessionReady} className={cardClass} style={skin?.card}>
+                <span className={methodIcon} style={{ color: skin?.accentColor }}><Icon name="qr" className="h-8 w-8" /></span>
+                <span className="font-display text-2xl font-semibold">{skin?.qrisLabel ?? "Bayar dengan QRIS"}</span>
+                <span className={`k-desc text-sm text-muted ${skin?.hideDescription ? "hidden" : ""}`}>Scan pakai GoPay, OVO, DANA, m-banking, atau e-wallet lain.</span>
               </button>
-              <button type="button" onClick={() => setMode("voucher")} disabled={!sessionReady} className={methodCard}>
-                <span className={methodIcon}><Icon name="ticket" className="h-8 w-8" /></span>
-                <span className="font-display text-2xl font-semibold">Pakai voucher</span>
-                <span className="k-desc text-sm text-muted">Punya kode promo atau tiket dari petugas? Masukkan di sini.</span>
+              <button type="button" onClick={() => setMode("voucher")} disabled={!sessionReady} className={cardClass} style={skin?.card}>
+                <span className={methodIcon} style={{ color: skin?.accentColor }}><Icon name="ticket" className="h-8 w-8" /></span>
+                <span className="font-display text-2xl font-semibold">{skin?.voucherLabel ?? "Pakai voucher"}</span>
+                <span className={`k-desc text-sm text-muted ${skin?.hideDescription ? "hidden" : ""}`}>Punya kode promo atau tiket dari petugas? Masukkan di sini.</span>
               </button>
               {cashPaymentEnabled && (
-                <button type="button" onClick={() => { setCashRedeemed(false); setMode("voucher"); }} disabled={!sessionReady} className={methodCard}>
+                <button type="button" onClick={() => { setCashRedeemed(false); setMode("voucher"); }} disabled={!sessionReady} className={cardClass} style={skin?.card}>
                   <span className="flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-500/12 text-emerald-600 transition group-hover:scale-110"><Icon name="cash" className="h-8 w-8" /></span>
-                  <span className="font-display text-2xl font-semibold">Bayar tunai</span>
-                  <span className="k-desc text-sm text-muted">Bayar ke petugas, lalu masukkan kode invoice yang diberikan.</span>
+                  <span className="font-display text-2xl font-semibold">{skin?.cashLabel ?? "Bayar tunai"}</span>
+                  <span className={`k-desc text-sm text-muted ${skin?.hideDescription ? "hidden" : ""}`}>Bayar ke petugas, lalu masukkan kode invoice yang diberikan.</span>
                 </button>
               )}
               {offlineModeEnabled && !isBrowserOnline() && (
-                <button type="button" onClick={requestOffline} className={methodCard}>
+                <button type="button" onClick={requestOffline} className={cardClass} style={skin?.card}>
                   <span className="flex h-16 w-16 items-center justify-center rounded-2xl bg-amber-500/12 text-amber-600"><Icon name="warning" className="h-8 w-8" /></span>
                   <span className="font-display text-2xl font-semibold">Lanjut offline</span>
                   <span className="text-sm text-muted">Bayar manual ke petugas. Petugas konfirmasi dengan PIN.</span>
@@ -439,10 +432,9 @@ export default function Pembayaran() {
         )}
 
         {offlineNotice && mode === "choose" && <p role="alert" className="max-w-xl text-center text-sm font-semibold text-amber-700">{offlineNotice}</p>}
-        {offlinePinOpen && <PinPad pin={operatorPin} onCancel={() => setOfflinePinOpen(false)} onSuccess={() => { setOfflinePinOpen(false); continueOffline(); }} />}
 
         {mode === "voucher" && (
-          <div className="glass-panel w-full max-w-2xl rounded-[2rem] p-6 sm:p-8">
+          <div className={`${skin?.card ? "shadow-lg" : "glass-panel"} w-full max-w-2xl rounded-[2rem] p-6 sm:p-8`} style={skin?.card}>
             <div className="flex items-start gap-4">
               <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-accent/12 text-accent"><Icon name="ticket" className="h-6 w-6" /></span>
               <div>
@@ -468,7 +460,7 @@ export default function Pembayaran() {
               )}
             </div>
             <div className="mt-4 flex flex-wrap gap-3">
-              <button type="button" onClick={() => redeemVoucher()} disabled={!voucherCode.trim() || redeemingVoucher} className="k-btn k-btn-accent flex-1">
+              <button type="button" onClick={() => redeemVoucher()} disabled={!voucherCode.trim() || redeemingVoucher} className={mainButton(skin, "flex-1")} style={skin?.button}>
                 {redeemingVoucher && <Spinner className="h-4 w-4 !border-white/40 !border-t-white" />}
                 {redeemingVoucher ? "Memeriksa voucher…" : "Terapkan voucher"}
               </button>
@@ -482,6 +474,26 @@ export default function Pembayaran() {
             {cashRedeemed && <p className="mt-4 text-center text-sm font-semibold text-emerald-600">Invoice cash diterima. Sesi siap dimulai.</p>}
           </div>
         )}
+
+        {error && mode !== "qris" && (
+          <div role="alert" className="flex max-w-xl flex-col items-center gap-3 rounded-2xl bg-red-500/10 px-5 py-4 text-center text-sm font-medium text-red-500">
+            <p>{error}</p>
+            {!sessionReady && (
+              <button type="button" onClick={() => { setError(null); setSessionRetry((n) => n + 1); }} className="k-btn !min-h-0 !py-2.5 !text-sm">
+                <Icon name="refresh" className="h-4 w-4" />
+                Coba lagi
+              </button>
+            )}
+          </div>
+        )}
+      </>
+    );
+  };
+
+  // Full-screen layers: QRIS, the on-screen keyboard, the ticket scanner and the crew PIN.
+  const paymentLayers = (
+    <>
+        {offlinePinOpen && <PinPad pin={operatorPin} onCancel={() => setOfflinePinOpen(false)} onSuccess={() => { setOfflinePinOpen(false); continueOffline(); }} />}
 
         <AnimatePresence>
           {showKeyboard && mode === "voucher" && (
@@ -563,20 +575,54 @@ export default function Pembayaran() {
         </AnimatePresence>
 
         {showScanner && <QrCodeScanner onDetect={onQrScanned} onClose={() => setShowScanner(false)} />}
+    </>
+  );
 
-        {error && mode !== "qris" && (
-          <div role="alert" className="flex max-w-xl flex-col items-center gap-3 rounded-2xl bg-red-500/10 px-5 py-4 text-center text-sm font-medium text-red-500">
-            <p>{error}</p>
-            {!sessionReady && (
-              <button type="button" onClick={() => { setError(null); setSessionRetry((n) => n + 1); }} className="k-btn !min-h-0 !py-2.5 !text-sm">
-                <Icon name="refresh" className="h-4 w-4" />
-                Coba lagi
-              </button>
-            )}
+  const title = boothConfig.paymentHeadline || "Pembayaran";
+  const subtitle = mode === "voucher" ? "Masukkan kode voucher atau invoice cash dari petugas." : isFreePackage || eventFreeEntryActive ? "Tidak ada yang perlu dibayar. Langsung berfoto!" : "Pilih cara bayar yang paling nyaman buatmu.";
+  const orderCaption = `${selectedPackage?.name ?? "Paket"}${selectedExtras.length > 0 ? ` + ${selectedExtras.map((e) => e.name).join(", ")}` : ""}`;
+  const goBack = () => (mode === "choose" ? navigate(getPreviousRoute("payment", boothConfig.kioskFlow)) : setMode("choose"));
+
+  // The tenant's own layout (UI Builder). The old screen builder's canvas keeps showing the built-in screen it edits.
+  const design = boothConfig.paymentDesign;
+  if (design?.enabled && !positionable?.editMode) {
+    return (
+      <ScreenLayoutBoundary screenKey="payment">
+        <div className="kinetic-page relative h-full min-h-0 w-full overflow-hidden">
+          <FreePaymentLayout
+            design={design}
+            title={title}
+            subtitle={subtitle}
+            total={{ caption: orderCaption, amount: payableAmount === 0 ? "Gratis" : rupiah(payableAmount), before: payableAmount !== totalAmount && totalAmount > 0 ? rupiah(totalAmount) : null }}
+            renderMethods={(block) => paymentChoices(paySkin(block))}
+            onBack={goBack}
+            backLabel={mode === "choose" ? undefined : "Pilih cara bayar lain"}
+            keyboardOpen={showKeyboard && mode === "voucher"}
+          />
+          {paymentLayers}
+        </div>
+      </ScreenLayoutBoundary>
+    );
+  }
+
+  return (
+    <ScreenLayoutBoundary screenKey="payment">
+      <KioskPage step="payment">
+        <ScreenTitle title={title} subtitle={subtitle} />
+
+        {/* Order summary — customers kept asking "what am I paying for?" */}
+        <Positionable id="total-price" type="text" label="Total Harga">
+          <div className="glass-panel flex min-w-[18rem] flex-col items-center gap-1 rounded-3xl px-10 py-5 text-center">
+            <span className="text-xs font-bold uppercase tracking-wider text-muted">{orderCaption}</span>
+            <span className="font-display text-4xl font-semibold tracking-tight text-accent md:text-5xl">{payableAmount === 0 ? "Gratis" : rupiah(payableAmount)}</span>
+            {payableAmount !== totalAmount && totalAmount > 0 && <span className="text-xs text-muted line-through">{rupiah(totalAmount)}</span>}
           </div>
-        )}
+        </Positionable>
 
-        <BackButton onClick={() => (mode === "choose" ? navigate(getPreviousRoute("payment", boothConfig.kioskFlow)) : setMode("choose"))} label={mode === "choose" ? "Kembali" : "Pilih cara bayar lain"} />
+        {paymentChoices()}
+        {paymentLayers}
+
+        <BackButton onClick={goBack} label={mode === "choose" ? "Kembali" : "Pilih cara bayar lain"} />
       </KioskPage>
     </ScreenLayoutBoundary>
   );

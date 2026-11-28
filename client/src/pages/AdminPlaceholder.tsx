@@ -385,6 +385,9 @@ export default function AdminPlaceholder() {
                     <MediaPicker label="File logo" hint="PNG / SVG / JPG. Otomatis dikecilkan agar ringan." value={config.logoUrl} accept="image/*" alpha maxDimension={1200} onPick={(dataUrl) => set("logoUrl", dataUrl)} onClear={() => set("logoUrl", null)} />
                     <Slider label="Ukuran logo" value={config.logoScale} min={60} max={180} onChange={(value) => set("logoScale", value)} hint="Berlaku di layar awal." />
                   </div>
+                  <div className="mt-4">
+                    <Switch checked={config.features.resultBrand} onChange={(value) => update({ features: { ...config.features, resultBrand: value } })} label="Tampilkan logo / nama brand di atas QR" hint="Layar Hasil. Kalau logo belum diunggah, yang tampil nama brand." />
+                  </div>
                 </Card>
                 <Card title="Sosial media & kontak" description="Tampil di halaman hasil yang dibuka pelanggan setelah scan QR. Isi link atau cukup username; kosongkan yang tidak dipakai.">
                   <div className="grid gap-4 md:grid-cols-2">

@@ -24,18 +24,20 @@ import {
   type ScreenDesign,
 } from "../../../server/lib/screenDesign";
 
-// UI Builder for the start screen and the photo session screen. The canvas is the REAL kiosk in an iframe (preview mode, sample camera) and the
+// UI Builder for the start screen, the package picker and the photo session screen. The canvas is the REAL kiosk in an iframe (preview mode, sample camera) and the
 // draggable boxes lie on top of it: block geometry is in % of the screen, so the overlay always matches what is drawn.
 // Editing changes a draft kept in this browser; booths only get it on "Terbitkan".
 
-const CONFIG_KEY = { capture: "captureDesign", idle: "idleDesign" } as const;
+const CONFIG_KEY = { capture: "captureDesign", idle: "idleDesign", packages: "packagesDesign", payment: "paymentDesign", result: "resultDesign" } as const;
+const FIRST_SELECTED: Record<DesignScreen, string> = { capture: "shutter", idle: "start", packages: "packages", payment: "methods", result: "qr" };
 const draftKey = (screen: DesignScreen) => `studiodo-${screen}-draft`;
 const previousKey = (screen: DesignScreen) => `studiodo-${screen}-previous`;
-const LABELLED: readonly BlockType[] = ["shutter", "title", "text", "mirror", "continue", "headline", "subheadline", "start", "promo", "marquee"];
-const TEXTUAL: readonly BlockType[] = ["shutter", "title", "text", "counter", "timer", "mode", "zoom", "mirror", "filter", "continue", "headline", "subheadline", "start", "promo", "marquee"];
-const WITH_ICON: readonly BlockType[] = ["shutter", "counter", "timer", "mirror", "filter", "start", "promo"];
-const ALIGNABLE: readonly BlockType[] = ["text", "headline", "subheadline", "promo", "logo", "banner"];
-const UNSTYLED: readonly BlockType[] = ["live", "image", "video", "logo", "banner"];
+const LABELLED: readonly BlockType[] = ["shutter", "title", "text", "mirror", "continue", "headline", "subheadline", "start", "promo", "marquee", "back", "qr", "finish", "print", "send", "extra"];
+const TEXTUAL: readonly BlockType[] = ["shutter", "title", "text", "counter", "timer", "mode", "zoom", "mirror", "filter", "continue", "headline", "subheadline", "start", "promo", "marquee", "back", "qr", "finish", "print", "send", "extra", "countdown"];
+const WITH_ICON: readonly BlockType[] = ["shutter", "counter", "timer", "mirror", "filter", "start", "promo", "back", "finish", "print", "send", "extra"];
+const ALIGNABLE: readonly BlockType[] = ["text", "headline", "subheadline", "promo", "logo", "banner", "title", "countdown"];
+// "packages" and "methods" have their own panels: their colors paint the cards, not a box.
+const UNSTYLED: readonly BlockType[] = ["live", "image", "video", "logo", "banner", "packages", "methods"];
 
 const SCREENS = [
   { id: "tablet", label: "Tablet 10–11″ (1280×800)", long: 1280, short: 800 },
@@ -112,7 +114,7 @@ export default function ScreenDesigner({ screen }: { screen: DesignScreen }) {
   const [draft, setDraft] = useState<ScreenDesign>(() => readDesign(screen, draftKey(screen)) ?? published ?? freshDesign(screen));
   const [orientation, setOrientation] = useState<DesignOrientation>("landscape");
   const [screenId, setScreenId] = useState<(typeof SCREENS)[number]["id"]>("tablet");
-  const firstSelected = screen === "capture" ? "shutter" : "start";
+  const firstSelected = FIRST_SELECTED[screen];
   const [selectedId, setSelectedId] = useState<string | null>(firstSelected);
   const [bothOrientations, setBothOrientations] = useState(true);
   const [testing, setTesting] = useState(false);
@@ -454,7 +456,9 @@ export default function ScreenDesigner({ screen }: { screen: DesignScreen }) {
   const textual = selected && TEXTUAL.includes(selected.type);
   const styled = selected && !UNSTYLED.includes(selected.type);
   const placeholder: Partial<Record<BlockType, string>> = {
-    title: config.captureHeadline || "Sesi Foto", continue: "Lanjut ke hasil", shutter: "mis. JEPRET",
+    title: screen === "packages" ? config.packageHeadline || "Pilih Paket" : screen === "payment" ? config.paymentHeadline || "Pembayaran" : screen === "result" ? config.resultHeadline || "Hasil Foto" : config.captureHeadline || "Sesi Foto",
+    qr: "Scan & unduh", finish: "Mulai Sesi Baru", print: "Cetak foto", send: "Kirim hasil", extra: "Tambah cetak",
+    back: screen === "payment" ? "Kembali" : "Kembali ke awal", continue: "Lanjut ke hasil", shutter: "mis. JEPRET",
     headline: config.idleHeadline || "Judul besar", subheadline: config.idleSubheadline || "Subjudul",
     start: config.idleStartText || "Sentuh layar untuk mulai", promo: config.promoText || "Teks promo",
   };
@@ -527,7 +531,7 @@ export default function ScreenDesigner({ screen }: { screen: DesignScreen }) {
                 </li>
               ))}
             </ul>
-            {screen === "capture" ? (
+            {screen !== "idle" ? (
               <label className="flex items-center gap-2 pt-1 text-sm">
                 <input type="checkbox" checked={draft.showSteps} onChange={(event) => change("steps", (design) => ({ ...design, showSteps: event.target.checked }))} />
                 Penanda langkah di atas
@@ -714,6 +718,112 @@ export default function ScreenDesigner({ screen }: { screen: DesignScreen }) {
                   <Chips<"cover" | "contain"> label="Cara memenuhi kotak" value={selected.fit} onChange={(fit) => patchBlock(selected.id, { fit })} options={[{ value: undefined, label: "Utuh" }, { value: "cover", label: "Penuhi (potong)" }]} />
                   <Amount unsetLabel="Bawaan" label="Sudut membulat" value={selected.radius} fallback={0} min={0} max={200} onChange={(radius) => patchBlock(selected.id, { radius })} />
                 </Section>
+              )}
+
+              {selected.type === "packages" && (
+                <>
+                  <Section title="Susunan paket">
+                    <Chips<"grid" | "list" | "carousel"> label="Tampilan" value={selected.cardLayout} onChange={(cardLayout) => patchBlock(selected.id, { cardLayout })} options={[{ value: undefined, label: "Ikut gaya kiosk" }, { value: "grid", label: "Kartu" }, { value: "list", label: "Daftar" }, { value: "carousel", label: "Geser" }]} />
+                    {(!selected.cardLayout || selected.cardLayout === "grid") && (
+                      <Chips<string> label="Jumlah kolom kartu" value={selected.columns ? String(selected.columns) : undefined} onChange={(value) => patchBlock(selected.id, { columns: value ? Number(value) : undefined })} options={[{ value: undefined, label: "Otomatis" }, ...["1", "2", "3", "4"].map((n) => ({ value: n, label: n }))]} />
+                    )}
+                    <p className="text-[11px] leading-snug text-fg/45">Nama, harga, gambar, dan add-on diambil dari menu Paket. Mode satu harga tetap menampilkan satu kartu.</p>
+                  </Section>
+                  <Section title="Kartu paket">
+                    <Color label="Warna kartu" unset="Bawaan" value={selected.bg} onChange={(bg) => patchBlock(selected.id, { bg })} />
+                    {selected.bg && <Amount unsetLabel="Bawaan" label="Kepekatan kartu" unit="%" value={selected.bgOpacity} fallback={100} min={0} max={100} onChange={(bgOpacity) => patchBlock(selected.id, { bgOpacity })} />}
+                    <Color label="Warna tulisan kartu" unset="Bawaan" value={selected.color} onChange={(color) => patchBlock(selected.id, { color })} />
+                    <Color label="Warna harga" unset="Bawaan" value={selected.priceColor} onChange={(priceColor) => patchBlock(selected.id, { priceColor })} />
+                    <Color label="Warna garis kartu" unset="Bawaan" value={selected.border} onChange={(border) => patchBlock(selected.id, { border })} />
+                    <Amount unsetLabel="Bawaan" label="Tebal garis kartu" value={selected.borderWidth} fallback={1} min={0} max={12} onChange={(borderWidth) => patchBlock(selected.id, { borderWidth })} />
+                    <Amount unsetLabel="Bawaan" label="Sudut kartu" value={selected.radius} fallback={28} min={0} max={60} onChange={(radius) => patchBlock(selected.id, { radius })} />
+                  </Section>
+                  <Section title="Tombol pilih">
+                    <label className="block text-xs font-medium text-fg/55">
+                      Tulisan tombol (kosong = bawaan)
+                      <input maxLength={80} value={selected.label ?? ""} placeholder="Pilih paket ini" onChange={(event) => patchBlock(selected.id, { label: event.target.value || undefined })} className="mt-1 w-full rounded-lg border border-fg/15 bg-surface px-2.5 py-2 text-sm" />
+                    </label>
+                    <Color label="Warna tombol pilih" unset="Bawaan" value={selected.buttonBg} onChange={(buttonBg) => patchBlock(selected.id, { buttonBg })} />
+                    <Color label="Warna tulisan tombol" unset="Bawaan" value={selected.buttonColor} onChange={(buttonColor) => patchBlock(selected.id, { buttonColor })} />
+                    <Amount unsetLabel="Bawaan" label="Sudut tombol" value={selected.buttonRadius} fallback={14} min={0} max={60} onChange={(buttonRadius) => patchBlock(selected.id, { buttonRadius })} />
+                  </Section>
+                  <Section title="Isi kartu">
+                    {([["hideImage", "Gambar paket"], ["hideDescription", "Deskripsi"], ["hideFeatures", "Daftar isi paket (jumlah foto, GIF, video)"]] as const).map(([key, label]) => (
+                      <label key={key} className="flex items-center gap-2 text-sm">
+                        <input type="checkbox" checked={!selected[key]} onChange={(event) => patchBlock(selected.id, { [key]: event.target.checked ? undefined : true })} />
+                        {label}
+                      </label>
+                    ))}
+                    <button type="button" onClick={() => patchBlock(selected.id, { bg: undefined, bgOpacity: undefined, color: undefined, priceColor: undefined, border: undefined, borderWidth: undefined, radius: undefined, label: undefined, buttonBg: undefined, buttonColor: undefined, buttonRadius: undefined, hideImage: undefined, hideDescription: undefined, hideFeatures: undefined })} className="text-xs text-fg/50 underline decoration-dotted hover:text-fg">Kembalikan gaya kartu bawaan</button>
+                  </Section>
+                </>
+              )}
+
+              {selected.type === "total" && (
+                <Section title="Warna harga">
+                  <Color label="Warna angka total" unset="Bawaan" value={selected.priceColor} onChange={(priceColor) => patchBlock(selected.id, { priceColor })} />
+                  <p className="text-[11px] leading-snug text-fg/45">Nama paket dan angkanya diisi otomatis. Pastikan angka tetap mudah dibaca di atas warna latarnya.</p>
+                </Section>
+              )}
+
+              {selected.type === "print" && config.autoPrintEnabled && (
+                <p role="status" className="border-b border-fg/10 bg-fg/[0.04] px-4 py-3 text-xs leading-snug text-fg/60">Cetak otomatis sedang aktif, jadi tombol ini <b>tidak tampil</b> di booth. Posisinya dipakai kalau cetak otomatis dimatikan.</p>
+              )}
+              {selected.type === "extra" && (
+                <p className="border-b border-fg/10 bg-fg/[0.04] px-4 py-3 text-xs leading-snug text-fg/60">Tombol ini hanya tampil kalau booth menjual cetak tambahan.</p>
+              )}
+              {selected.type === "qr" && (
+                <Section title="Kode QR">
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={!selected.hideDescription} onChange={(event) => patchBlock(selected.id, { hideDescription: event.target.checked ? undefined : true })} />
+                    Tampilkan petunjuk memindai
+                  </label>
+                  <p className="text-[11px] leading-snug text-fg/45">Kodenya selalu hitam di kotak putih agar bisa dipindai. Warna di bawah hanya mengubah kartunya. Status penyimpanan foto selalu tampil.</p>
+                </Section>
+              )}
+
+              {selected.type === "title" && (screen === "payment" || screen === "result") && (
+                <Section title="Penjelasan">
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={!selected.hideDescription} onChange={(event) => patchBlock(selected.id, { hideDescription: event.target.checked ? undefined : true })} />
+                    Tampilkan kalimat petunjuk di bawah judul
+                  </label>
+                </Section>
+              )}
+
+              {selected.type === "methods" && (
+                <>
+                  <Section title="Susunan pilihan">
+                    <Chips<"grid" | "list"> label="Tampilan" value={selected.cardLayout === "list" ? "list" : undefined} onChange={(cardLayout) => patchBlock(selected.id, { cardLayout })} options={[{ value: undefined, label: "Kartu berjajar" }, { value: "list", label: "Daftar" }]} />
+                    <label className="flex items-center gap-2 text-sm">
+                      <input type="checkbox" checked={!selected.hideDescription} onChange={(event) => patchBlock(selected.id, { hideDescription: event.target.checked ? undefined : true })} />
+                      Tampilkan penjelasan tiap pilihan
+                    </label>
+                    <p className="text-[11px] leading-snug text-fg/45">Pilihan yang muncul mengikuti pengaturan pembayaran booth. Popup QRIS, keyboard, dan PIN petugas memakai tampilan bawaan supaya QR tetap mudah dipindai.</p>
+                  </Section>
+                  <Section title="Nama pilihan">
+                    {([["qrisLabel", "QRIS", "Bayar dengan QRIS"], ["voucherLabel", "Voucher", "Pakai voucher"], ["cashLabel", "Tunai", "Bayar tunai"], ["label", "Paket gratis", "Mulai berfoto"]] as const).map(([key, label, hint]) => (
+                      <label key={key} className="block text-xs font-medium text-fg/55">
+                        {label}
+                        <input maxLength={80} value={selected[key] ?? ""} placeholder={hint} onChange={(event) => patchBlock(selected.id, { [key]: event.target.value || undefined })} className="mt-1 w-full rounded-lg border border-fg/15 bg-surface px-2.5 py-2 text-sm" />
+                      </label>
+                    ))}
+                  </Section>
+                  <Section title="Kartu pilihan">
+                    <Color label="Warna kartu" unset="Bawaan" value={selected.bg} onChange={(bg) => patchBlock(selected.id, { bg })} />
+                    {selected.bg && <Amount unsetLabel="Bawaan" label="Kepekatan kartu" unit="%" value={selected.bgOpacity} fallback={100} min={0} max={100} onChange={(bgOpacity) => patchBlock(selected.id, { bgOpacity })} />}
+                    <Color label="Warna tulisan kartu" unset="Bawaan" value={selected.color} onChange={(color) => patchBlock(selected.id, { color })} />
+                    <Color label="Warna ikon" unset="Bawaan" value={selected.priceColor} onChange={(priceColor) => patchBlock(selected.id, { priceColor })} />
+                    <Color label="Warna garis kartu" unset="Bawaan" value={selected.border} onChange={(border) => patchBlock(selected.id, { border })} />
+                    <Amount unsetLabel="Bawaan" label="Tebal garis kartu" value={selected.borderWidth} fallback={1} min={0} max={12} onChange={(borderWidth) => patchBlock(selected.id, { borderWidth })} />
+                    <Amount unsetLabel="Bawaan" label="Sudut kartu" value={selected.radius} fallback={28} min={0} max={60} onChange={(radius) => patchBlock(selected.id, { radius })} />
+                  </Section>
+                  <Section title="Tombol utama (Mulai & Terapkan voucher)">
+                    <Color label="Warna tombol" unset="Bawaan" value={selected.buttonBg} onChange={(buttonBg) => patchBlock(selected.id, { buttonBg })} />
+                    <Color label="Warna tulisan tombol" unset="Bawaan" value={selected.buttonColor} onChange={(buttonColor) => patchBlock(selected.id, { buttonColor })} />
+                    <Amount unsetLabel="Bawaan" label="Sudut tombol" value={selected.buttonRadius} fallback={14} min={0} max={60} onChange={(buttonRadius) => patchBlock(selected.id, { buttonRadius })} />
+                  </Section>
+                </>
               )}
 
               {selected.type === "photos" && (
