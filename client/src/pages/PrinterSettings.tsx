@@ -7,6 +7,8 @@ import Spinner from "@/components/Spinner";
 import { PAPER_OPTIONS, printLayoutFromConfig } from "@/lib/printLayout";
 import Select from "@/components/Select";
 import PaperSizePicker from "@/components/PaperSizePicker";
+import PrinterConnectionPanel, { usePrinterConnections } from "@/components/PrinterConnectionPanel";
+import { CONNECTION_LABEL } from "@/lib/printerConnection";
 
 type PrinterDraft = Pick<BoothConfig, "offlineModeEnabled" | "autoPrintEnabled" | "printerName" | "printCopies" | "printPaperSize" | "printFit" | "printMarginMm" | "printTwoUp">;
 const pickDraft = (config: BoothConfig): PrinterDraft => ({
@@ -52,6 +54,15 @@ export default function PrinterSettings() {
   const [testPrintError, setTestPrintError] = useState<string | null>(null);
   const [additionalPrintSaved, setAdditionalPrintSaved] = useState(false);
   const [additionalPrintConfig, setAdditionalPrintConfig] = useState({ enabled: true, label: "Tambah print 4R", price: 15000, max: 5 });
+
+  const { connections, loading: connectionsLoading, reload: reloadConnections } = usePrinterConnections();
+  const reloadPrinters = () => {
+    void reloadConnections();
+    void window.studiodo?.listPrinters?.().then((result) => {
+      if (result.ok) setPrinters(result.printers);
+      setPrintersError(result.ok ? null : result.error ?? "Gagal membaca daftar printer");
+    });
+  };
 
   useEffect(() => {
     if (!window.studiodo?.listPrinters) return;
@@ -121,6 +132,11 @@ export default function PrinterSettings() {
     }
   };
 
+  const connectionSuffix = (name: string) => {
+    const kind = connections?.find((printer) => printer.name === name)?.kind;
+    return kind && kind !== "unknown" ? ` · ${CONNECTION_LABEL[kind]}` : "";
+  };
+
   const applyPreset = (preset: Partial<PrinterDraft>, nameMatch: RegExp) => {
     const match = printers.find((printer) => nameMatch.test(`${printer.name} ${printer.displayName}`));
     setDraft((current) => ({ ...current, ...preset, ...(match ? { printerName: match.name } : {}) }));
@@ -161,7 +177,7 @@ export default function PrinterSettings() {
                   <option value="">Printer default sistem</option>
                   {printers.map((printer) => (
                     <option key={printer.name} value={printer.name}>
-                      {printer.displayName || printer.name}{printer.isDefault ? " (default)" : ""}
+                      {printer.displayName || printer.name}{printer.isDefault ? " (default)" : ""}{connectionSuffix(printer.name)}
                     </option>
                   ))}
                 </Select>
@@ -182,6 +198,14 @@ export default function PrinterSettings() {
                 {testPrintStatus === "ok" && <span className="text-xs text-emerald-300">● Terkirim ke printer</span>}
                 {testPrintStatus === "error" && <span className="text-xs text-red-300">● {testPrintError}</span>}
               </div>
+            </div>
+          </section>
+
+          <section className={`${sectionClass} xl:order-last xl:col-span-2`}>
+            <p className="eyebrow">SAMBUNGAN</p>
+            <h2 className="font-display text-xl font-semibold">Kabel atau Wi-Fi</h2>
+            <div className="mt-4 max-w-2xl">
+              <PrinterConnectionPanel selected={draft.printerName} defaultName={printers.find((printer) => printer.isDefault)?.name} onSelect={(name) => set("printerName", name)} onRefresh={reloadPrinters} connections={connections} loading={connectionsLoading} />
             </div>
           </section>
 
@@ -212,7 +236,7 @@ export default function PrinterSettings() {
             </div>
           </section>
 
-          <div className="flex items-center gap-3 xl:col-span-2">
+          <div className="flex items-center gap-3 xl:order-last xl:col-span-2">
             <button type="button" onClick={save} disabled={saving || !dirty} className="flex items-center gap-2 rounded-xl bg-accent px-5 py-3 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40">
               {saving && <Spinner size="sm" />}
               {saving ? "Menyimpan…" : "Simpan"}
@@ -277,7 +301,7 @@ export default function PrinterSettings() {
           <div className="mt-4 rounded-xl border border-amber-400/25 bg-amber-500/[0.06] p-3 text-xs leading-relaxed text-fg/60">
             <p className="font-semibold text-amber-600">Kalau cetakan bermasalah</p>
             <ul className="mt-1 list-disc space-y-0.5 pl-4">
-              <li>Printer tidak ada di daftar: cek kabel USB / daya, lalu buka aplikasi desktop STUDIODO (daftar printer tidak terbaca di browser biasa).</li>
+              <li>Printer tidak ada di daftar: cek kabel USB atau Wi-Fi dan daya, lalu buka aplikasi desktop STUDIODO (daftar printer tidak terbaca di browser biasa).</li>
               <li>Hasil terpotong atau mengecil: samakan ukuran kertas di sini dengan driver Windows dan matikan scaling di driver.</li>
               <li>Antrean macet: buka Printers &amp; scanners di Windows, hapus job yang menggantung, lalu Test print lagi.</li>
               <li>Preset hanya mengisi form (ukuran kertas, penyesuaian, margin); klik Simpan di tab Cetak agar berlaku.</li>

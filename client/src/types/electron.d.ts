@@ -4,6 +4,15 @@ export interface StudiodoPrinterInfo {
   isDefault: boolean;
 }
 
+export interface StudiodoPrinterConnection {
+  name: string;
+  /** "network" covers Wi-Fi and LAN cable: the computer cannot tell them apart. */
+  kind: "usb" | "network" | "bluetooth" | "cable" | "virtual" | "unknown";
+  port: string;
+  host: string | null;
+  status: "ready" | "offline" | "unknown";
+}
+
 export interface StudiodoPrintPayload {
   dataUrl: string;
   printerName?: string | null;
@@ -76,6 +85,10 @@ export interface StudiodoBridgeAPI {
   digicamBridgeStatus: () => Promise<StudiodoDigicamBridgeStatus>;
   restartDigicamBridge: () => Promise<{ ok: boolean; error?: string }>;
   listPrinters: () => Promise<{ ok: boolean; printers: StudiodoPrinterInfo[]; error?: string }>;
+  // Missing in apps installed before these existed.
+  printerConnections?: () => Promise<{ ok: boolean; printers: StudiodoPrinterConnection[]; error?: string }>;
+  probePrinterHost?: (host: string) => Promise<{ ok: boolean; reachable?: boolean; openPorts?: number[]; error?: string }>;
+  openPrinterSettings?: () => Promise<{ ok: boolean }>;
   waitPrintDone: (payload: { printerName?: string; timeoutMs?: number }) => Promise<{ ok: boolean; unknown?: boolean; timedOut?: boolean; error?: string }>;
   printImage: (payload: StudiodoPrintPayload) => Promise<{ ok: boolean; error?: string }>;
   fetchImage?: (payload: { url: string }) => Promise<{ ok: boolean; dataUrl?: string; error?: string }>;

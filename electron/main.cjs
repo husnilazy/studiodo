@@ -10,6 +10,7 @@ const { autoUpdater } = require("electron-updater");
 const { startCanonBridge, stopCanonBridge, getCanonBridgeStatus } = require("./canon-bridge.cjs");
 const { startDigicamBridge, stopDigicamBridge } = require("./digicam-bridge.cjs");
 const { listPrinters, printImage, waitForPrintQueue } = require("./print.cjs");
+const { readPrinterConnections, probeHost } = require("./printer-connection.cjs");
 const device = require("./device.cjs");
 const path = require("path");
 const fs = require("fs");
@@ -604,6 +605,22 @@ ipcMain.handle("print:listPrinters", async () => {
   } catch (error) {
     return { ok: false, printers: [], error: error instanceof Error ? error.message : "Gagal membaca daftar printer" };
   }
+});
+// Cable or Wi-Fi/network, and whether the printer is there (electron/printer-connection.cjs).
+ipcMain.handle("print:connections", async () => {
+  try {
+    return { ok: true, printers: await readPrinterConnections() };
+  } catch (error) {
+    console.error("[print] gagal membaca sambungan printer", error);
+    return { ok: false, printers: [], error: "Sambungan printer tidak bisa dibaca dari Windows" };
+  }
+});
+ipcMain.handle("print:probeHost", async (_event, host) => probeHost(typeof host === "string" ? host.slice(0, 64) : ""));
+// A fixed Windows settings page; nothing from the page is passed along.
+ipcMain.handle("print:openSystemSettings", async () => {
+  if (process.platform !== "win32") return { ok: false };
+  await shell.openExternal("ms-settings:printers");
+  return { ok: true };
 });
 ipcMain.handle("print:waitDone", async (_event, payload) => {
   try {

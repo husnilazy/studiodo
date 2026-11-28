@@ -39,6 +39,7 @@
     ],
     "files": [
       "electron/**/*",
+      "!electron/**/*.test.ts",
       "dist-client/**/*",
       "package.json"
     ],
