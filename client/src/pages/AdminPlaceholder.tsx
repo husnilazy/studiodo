@@ -270,8 +270,8 @@ export default function AdminPlaceholder() {
             {isViewOnlyAdmin() ? "Mode lihat saja — perubahan tidak disimpan" : saving ? "Menyimpan…" : failed ? "Gagal menyimpan ke server — coba lagi" : "Semua perubahan tersimpan & langsung dipakai semua kiosk"}
           </span>
           <div className="flex flex-wrap items-center gap-2">
-            <Link href="/admin/ui-builder" className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-3.5 py-2 text-sm font-semibold text-white shadow-md shadow-accent/25 transition hover:brightness-110">
-              <Icon name="camera" className="h-4 w-4" /> UI Builder Sesi foto
+            <Link href="/admin/ui-builder/idle" className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-3.5 py-2 text-sm font-semibold text-white shadow-md shadow-accent/25 transition hover:brightness-110">
+              <Icon name="layers" className="h-4 w-4" /> UI Builder
             </Link>
             <Link href="/admin/screen-builder/idle" className="inline-flex items-center gap-1.5 rounded-xl border border-fg/10 px-3.5 py-2 text-sm font-medium text-fg/70 transition hover:border-accent hover:text-fg">
               <Icon name="layers" className="h-4 w-4" /> Atur posisi elemen
@@ -408,6 +408,7 @@ export default function AdminPlaceholder() {
 
             {tab === "start" && (
               <>
+                {config.idleDesign?.enabled && <p role="status" className="rounded-2xl bg-amber-500/10 px-4 py-3 text-sm font-medium text-amber-600">Layar awal sedang memakai layout dari UI Builder. Teks, logo, cover, dan banner di sini tetap dipakai, tapi sakelar tampil/sembunyi diatur lewat blok di UI Builder.</p>}
                 <Card title="Teks di layar awal" description="Matikan sakelar kalau kamu hanya ingin logo tanpa tulisan. Teks yang kosong juga tidak ditampilkan.">
                   <div className="space-y-4">
                     <div className="space-y-2.5">

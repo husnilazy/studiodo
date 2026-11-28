@@ -9,7 +9,7 @@ import type { CaptureLayoutId, IdleLayoutId, KioskStyleId, PackageLayoutId } fro
 
 import { buildThemeCss, fontFamilyOf, sanitizeBrandTheme, sanitizeCustomFonts, sanitizeScreenBackgrounds, type BrandTheme, type CustomFont, type ScreenBackgrounds } from "../../../server/lib/kioskTheme";
 
-import { sanitizeCaptureDesign, type CaptureDesign } from "../../../server/lib/captureDesign";
+import { sanitizeCaptureDesign, sanitizeIdleDesign, type ScreenDesign } from "../../../server/lib/screenDesign";
 
 export type CaptureVibe = "Electric" | "Cotton Candy" | "Ocean" | "Sunset" | "Mono";
 export type CameraMode = "webcam" | "tether";
@@ -156,7 +156,9 @@ export interface BoothConfig {
   /** Per-screen backgrounds ("all" = every screen without its own). */
   screenBackgrounds: ScreenBackgrounds;
   /** The tenant's own photo session layout (UI Builder); null or disabled = the style's layout. */
-  captureDesign: CaptureDesign | null;
+  captureDesign: ScreenDesign | null;
+  /** The same for the start screen. */
+  idleDesign: ScreenDesign | null;
   captureVibe: CaptureVibe;
   countdownSeconds: number;
   beepEnabled: boolean;
@@ -304,6 +306,7 @@ const DEFAULT_CONFIG: BoothConfig = {
   customFonts: [],
   screenBackgrounds: {},
   captureDesign: null,
+  idleDesign: null,
   captureVibe: "Electric",
   countdownSeconds: 3,
   beepEnabled: true,
@@ -386,6 +389,7 @@ function mergeConfig(config?: Partial<BoothConfig>): BoothConfig {
     customFonts: fonts.ok ? fonts.fonts : [],
     screenBackgrounds: sanitizeScreenBackgrounds(config?.screenBackgrounds),
     captureDesign: sanitizeCaptureDesign(config?.captureDesign),
+    idleDesign: sanitizeIdleDesign(config?.idleDesign),
     // Older saved configs have no multi-camera fields: stay on the single-camera path.
     extraCameras: Array.isArray(config?.extraCameras) ? config.extraCameras.filter((c) => c && typeof c.id === "string") : [],
     multiCameraMode: config?.multiCameraMode === "alternate" || config?.multiCameraMode === "dual" ? config.multiCameraMode : "off",
@@ -570,7 +574,7 @@ function withStoredUrls(current: ScreenBackgrounds, sent: ScreenBackgrounds, sto
   return next;
 }
 
-function withStoredImages(current: CaptureDesign | null, sent: CaptureDesign | null, stored: CaptureDesign): CaptureDesign | null {
+function withStoredImages(current: ScreenDesign | null, sent: ScreenDesign | null, stored: ScreenDesign): ScreenDesign | null {
   if (!current) return current;
   const swap = (orientation: "landscape" | "portrait") =>
     current[orientation].map((block) => {
@@ -602,7 +606,10 @@ export async function pushConfigNow(): Promise<boolean> {
       const patch = { ...images } as Partial<BoothConfig>;
       // Only swap the pictures that were uploaded: the admin may have changed other backgrounds while this save was running.
       if (patch.screenBackgrounds) patch.screenBackgrounds = withStoredUrls(useBoothConfig.getState().config.screenBackgrounds, config.screenBackgrounds as ScreenBackgrounds, patch.screenBackgrounds);
-      if (patch.captureDesign) patch.captureDesign = withStoredImages(useBoothConfig.getState().config.captureDesign, config.captureDesign as CaptureDesign | null, patch.captureDesign);
+      for (const key of ["captureDesign", "idleDesign"] as const) {
+        const stored = patch[key];
+        if (stored) patch[key] = withStoredImages(useBoothConfig.getState().config[key], config[key] as ScreenDesign | null, stored);
+      }
       applyingRemote = true;
       try { useBoothConfig.getState().update(patch); } finally { applyingRemote = false; }
     }

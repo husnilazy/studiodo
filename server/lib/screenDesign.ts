@@ -1,16 +1,21 @@
-// Free layout of the photo session screen ("UI Builder"): the tenant places every block — live view, shutter, photo list,
-// buttons, own texts and pictures — and styles each one.
+// Free screen layouts ("UI Builder"): the tenant places every block of a kiosk screen — on the photo session the live view,
+// shutter, photo list and buttons; on the start screen the logo, texts and start button; on both their own texts, pictures,
+// videos and running text — and styles each one.
 //
 // Shared by the server (validation) and the kiosk + editor, so this file must stay PURE: no imports, no Node/browser APIs.
 // Boxes are in % of the screen, one layout per orientation. Every block fills its box and sizes its content from it, so
 // the same design works on screens of different sizes and shapes.
 
-export const BLOCK_TYPES = ["live", "shutter", "photos", "title", "counter", "timer", "mode", "zoom", "mirror", "filter", "continue", "text", "image"] as const;
+export const BLOCK_TYPES = [
+  "live", "shutter", "photos", "title", "counter", "timer", "mode", "zoom", "mirror", "filter", "continue", // photo session
+  "logo", "headline", "subheadline", "start", "promo", "banner", // start screen
+  "text", "image", "video", "marquee", // own blocks, any screen
+] as const;
 export type BlockType = (typeof BLOCK_TYPES)[number];
 export type BlockShape = "circle" | "rounded" | "square" | "fill" | "arch";
 export type DesignOrientation = "landscape" | "portrait";
 
-export interface CaptureBlock {
+export interface ScreenBlock {
   id: string;
   type: BlockType;
   x: number;
@@ -35,21 +40,33 @@ export interface CaptureBlock {
   textScale?: number;
   /** Shutter: circle/rounded/square (kept square) or fill (follows the box). Live view: fill (box), circle, arch. */
   shape?: BlockShape;
-  /** Live view and pictures. */
+  /** Live view, pictures and videos. */
   fit?: "cover" | "contain";
-  /** Picture of an image block, a picture used as the shutter, or a transparent frame laid over the live view. */
+  /** Picture of an image block or running text, a picture used as a button, or a transparent frame over the live view. */
   image?: string;
+  /** Video file of a video block (already stored; never inline). */
+  video?: string;
+  align?: "left" | "center" | "right";
+  /** Running text: seconds for one full pass, and travel direction. */
+  speed?: number;
+  reverse?: boolean;
   /** Photo list columns; 0 = automatic. */
   columns?: number;
   hideIcon?: boolean;
 }
 
-export interface CaptureDesign {
+export type DesignScreen = "capture" | "idle";
+
+export interface ScreenDesign {
   enabled: boolean;
-  /** The step indicator at the top of the screen. */
+  /** Photo session: the step indicator at the top of the screen. */
   showSteps: boolean;
-  landscape: CaptureBlock[];
-  portrait: CaptureBlock[];
+  /** Start screen: a tap anywhere starts, not only the start button. */
+  tapAnywhere?: boolean;
+  /** Start screen: how much the cover picture/video is darkened, 0–80. */
+  coverDim?: number;
+  landscape: ScreenBlock[];
+  portrait: ScreenBlock[];
 }
 
 export const BLOCK_LABEL: Record<BlockType, string> = {
@@ -64,23 +81,33 @@ export const BLOCK_LABEL: Record<BlockType, string> = {
   mirror: "Mirror",
   filter: "Filter",
   continue: "Lanjut ke hasil",
+  logo: "Logo",
+  headline: "Judul besar",
+  subheadline: "Subjudul",
+  start: "Tombol mulai",
+  promo: "Promo",
+  banner: "Banner",
   text: "Teks",
   image: "Gambar",
+  video: "Video",
+  marquee: "Teks berjalan",
 };
 
-/** Without these the booth cannot take a photo or move on, so they can be restyled and moved but never removed. */
-export const REQUIRED_BLOCKS: readonly BlockType[] = ["live", "shutter", "continue"];
-/** These two may appear any number of times; every other block exists at most once. */
-export const REPEATABLE_BLOCKS: readonly BlockType[] = ["text", "image"];
+/** These may appear any number of times, on any screen; every other block exists at most once. */
+export const REPEATABLE_BLOCKS: readonly BlockType[] = ["text", "image", "video", "marquee"];
 export const MAX_BLOCKS = 30;
 export const MIN_BLOCK_SIZE = 3;
 
-type Box = [x: number, y: number, w: number, h: number, z?: number, extra?: Partial<CaptureBlock>];
-type TemplateBoxes = Partial<Record<Exclude<BlockType, "text" | "image">, Box>>;
+type Box = [x: number, y: number, w: number, h: number, z?: number, extra?: Partial<ScreenBlock>];
+type TemplateBoxes = Partial<Record<BlockType, Box>>;
+interface Template {
+  label: string;
+  hint: string;
+  landscape: TemplateBoxes;
+  portrait: TemplateBoxes;
+}
 
-export type TemplateId = "panel" | "fullscreen" | "strip";
-
-const TEMPLATE_BOXES: Record<TemplateId, Record<DesignOrientation, TemplateBoxes>> = {
+const CAPTURE_BOXES: Record<"panel" | "fullscreen" | "strip", Record<DesignOrientation, TemplateBoxes>> = {
   panel: {
     landscape: {
       live: [1, 9, 77, 89, 1], title: [79.5, 9, 19.5, 6], counter: [79.5, 16, 9.5, 6], timer: [89.5, 16, 9.5, 6], mode: [79.5, 23.5, 19.5, 7],
@@ -119,22 +146,74 @@ const TEMPLATE_BOXES: Record<TemplateId, Record<DesignOrientation, TemplateBoxes
   },
 };
 
-export const TEMPLATE_INFO: Record<TemplateId, { label: string; hint: string }> = {
-  panel: { label: "Panel samping", hint: "Kamera besar, kontrol di samping atau di bawah" },
-  fullscreen: { label: "Layar penuh", hint: "Live view memenuhi layar, tombol melayang" },
-  strip: { label: "Galeri bawah", hint: "Foto hasil berderet di bawah kamera" },
+const LEFT = { align: "left" as const };
+const IDLE_TEMPLATES: Record<string, Template> = {
+  center: {
+    label: "Tengah",
+    hint: "Logo, judul, dan tombol di tengah",
+    landscape: { logo: [30, 12, 40, 24], headline: [10, 37, 80, 18], subheadline: [20, 56, 60, 8], start: [33, 68, 34, 13, 5], promo: [26, 87, 48, 9], banner: [78, 70, 19, 16] },
+    portrait: { logo: [15, 18, 70, 15], headline: [6, 35, 88, 12], subheadline: [10, 48, 80, 6], start: [16, 58, 68, 8.5, 5], banner: [25, 70, 50, 15], promo: [8, 89, 84, 6] },
+  },
+  left: {
+    label: "Rata kiri",
+    hint: "Tulisan besar di kiri, gambar di kanan",
+    landscape: { logo: [7, 12, 34, 22, 2, LEFT], headline: [7, 36, 56, 18, 2, LEFT], subheadline: [7, 55, 50, 8, 2, LEFT], start: [7, 67, 34, 13, 5], promo: [7, 87, 48, 9, 2, LEFT], banner: [68, 58, 26, 32] },
+    portrait: { logo: [7, 16, 60, 14, 2, LEFT], headline: [7, 32, 86, 12, 2, LEFT], subheadline: [7, 45, 80, 6, 2, LEFT], start: [7, 55, 72, 8.5, 5], banner: [25, 68, 50, 17], promo: [7, 89, 86, 6, 2, LEFT] },
+  },
+  bottom: {
+    label: "Di bawah",
+    hint: "Cover terlihat penuh, ajakan di bawah",
+    landscape: { logo: [6, 7, 28, 18, 2, LEFT], promo: [52, 7, 42, 9], headline: [6, 50, 62, 17, 2, LEFT], subheadline: [6, 68, 62, 8, 2, LEFT], start: [6, 79, 88, 14, 5], banner: [72, 45, 22, 28] },
+    portrait: { logo: [8, 6, 60, 12, 2, LEFT], banner: [25, 36, 50, 18], headline: [6, 58, 88, 11, 2, LEFT], subheadline: [6, 70, 88, 6, 2, LEFT], start: [6, 79, 88, 9, 5], promo: [8, 91, 84, 6] },
+  },
 };
-export const TEMPLATE_IDS = Object.keys(TEMPLATE_INFO) as TemplateId[];
 
-function blocksOf(template: TemplateId, orientation: DesignOrientation): CaptureBlock[] {
-  return Object.entries(TEMPLATE_BOXES[template][orientation]).map(([type, box]) => {
+const CAPTURE_TEMPLATES: Record<string, Template> = {
+  panel: { label: "Panel samping", hint: "Kamera besar, kontrol di samping atau di bawah", ...CAPTURE_BOXES.panel },
+  fullscreen: { label: "Layar penuh", hint: "Live view memenuhi layar, tombol melayang", ...CAPTURE_BOXES.fullscreen },
+  strip: { label: "Galeri bawah", hint: "Foto hasil berderet di bawah kamera", ...CAPTURE_BOXES.strip },
+};
+
+export interface ScreenSpec {
+  label: string;
+  /** The built-in blocks of this screen (own blocks are allowed everywhere). */
+  types: readonly BlockType[];
+  /** Without these the screen cannot do its job, so they can be restyled and moved but never removed. */
+  required: readonly BlockType[];
+  templates: Record<string, Template>;
+  /** The template that fills in missing required blocks and starts a new design. */
+  base: string;
+  extras: Partial<ScreenDesign>;
+}
+
+export const SCREEN_SPECS: Record<DesignScreen, ScreenSpec> = {
+  idle: {
+    label: "Layar awal",
+    types: ["logo", "headline", "subheadline", "start", "promo", "banner"],
+    required: ["start"],
+    templates: IDLE_TEMPLATES,
+    base: "center",
+    extras: { showSteps: false, tapAnywhere: true, coverDim: 30 },
+  },
+  capture: {
+    label: "Sesi foto",
+    types: ["live", "shutter", "photos", "title", "counter", "timer", "mode", "zoom", "mirror", "filter", "continue"],
+    required: ["live", "shutter", "continue"],
+    templates: CAPTURE_TEMPLATES,
+    base: "panel",
+    extras: { showSteps: true },
+  },
+};
+
+function blocksOf(screen: DesignScreen, template: string, orientation: DesignOrientation): ScreenBlock[] {
+  return Object.entries(SCREEN_SPECS[screen].templates[template][orientation]).map(([type, box]) => {
     const [x, y, w, h, z = 2, extra] = box as Box;
     return { id: type, type: type as BlockType, x, y, w, h, z, ...(type === "shutter" ? { shape: "circle" as const } : {}), ...extra };
   });
 }
 
-export function templateDesign(template: TemplateId): CaptureDesign {
-  return { enabled: true, showSteps: true, landscape: blocksOf(template, "landscape"), portrait: blocksOf(template, "portrait") };
+export function templateDesign(screen: DesignScreen, template = SCREEN_SPECS[screen].base): ScreenDesign {
+  return { enabled: true, showSteps: true, ...SCREEN_SPECS[screen].extras, landscape: blocksOf(screen, template, "landscape"), portrait: blocksOf(screen, template, "portrait") };
 }
 
 // ------------------------------------------------------------------ validation
@@ -149,10 +228,13 @@ const clampNumber = (value: number, min: number, max: number) => Math.min(max, M
 const num = (value: unknown, min: number, max: number) => (typeof value === "number" && Number.isFinite(value) ? clampNumber(value, min, max) : undefined);
 const round1 = (value: number) => Math.round(value * 10) / 10;
 
+const STORED = /^(https?:\/\/|\/storage\/)[^\s"'<>\\]+$/;
+const storedUrl = (value: unknown) => (typeof value === "string" && STORED.test(value) ? value : undefined);
+
 /** A stored file, or an inline picture the server has not stored yet. */
 function imageUrl(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
-  if (/^(https?:\/\/|\/storage\/)[^\s"'<>\\]+$/.test(value)) return value;
+  if (STORED.test(value)) return value;
   return /^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/.test(value) ? value : undefined;
 }
 
@@ -163,16 +245,16 @@ export function fitBox(box: { x: number; y: number; w: number; h: number }) {
   return { w, h, x: round1(clampNumber(box.x, 0, 100 - w)), y: round1(clampNumber(box.y, 0, 100 - h)) };
 }
 
-function sanitizeBlock(raw: unknown): CaptureBlock | null {
+function sanitizeBlock(raw: unknown, screen: DesignScreen): ScreenBlock | null {
   if (!isObj(raw)) return null;
-  const type = BLOCK_TYPES.find((t) => t === raw.type);
+  const type = BLOCK_TYPES.find((t) => t === raw.type && (SCREEN_SPECS[screen].types.includes(t) || REPEATABLE_BLOCKS.includes(t)));
   const id = typeof raw.id === "string" && BLOCK_ID.test(raw.id) ? raw.id : null;
   const geometry = [raw.x, raw.y, raw.w, raw.h].map((v) => num(v, -1000, 1000));
   if (!type || !id || geometry.some((v) => v === undefined)) return null;
   const [x, y, w, h] = geometry as number[];
-  const block: CaptureBlock = { id, type, ...fitBox({ x, y, w, h }), z: Math.round(num(raw.z, 0, 50) ?? 2) };
-  const optional: Partial<CaptureBlock> = {
-    hidden: raw.hidden === true && !REQUIRED_BLOCKS.includes(type) ? true : undefined,
+  const block: ScreenBlock = { id, type, ...fitBox({ x, y, w, h }), z: Math.round(num(raw.z, 0, 50) ?? 2) };
+  const optional: Partial<ScreenBlock> = {
+    hidden: raw.hidden === true && !SCREEN_SPECS[screen].required.includes(type) ? true : undefined,
     bg: hex(raw.bg),
     bgOpacity: num(raw.bgOpacity, 0, 100),
     color: hex(raw.color),
@@ -184,6 +266,10 @@ function sanitizeBlock(raw: unknown): CaptureBlock | null {
     shape: SHAPES.find((s) => s === raw.shape),
     fit: raw.fit === "cover" || raw.fit === "contain" ? raw.fit : undefined,
     image: imageUrl(raw.image),
+    video: storedUrl(raw.video),
+    align: raw.align === "left" || raw.align === "center" || raw.align === "right" ? raw.align : undefined,
+    speed: num(raw.speed, 5, 60),
+    reverse: raw.reverse === true ? true : undefined,
     columns: num(raw.columns, 0, 6),
     hideIcon: raw.hideIcon === true ? true : undefined,
   };
@@ -191,30 +277,31 @@ function sanitizeBlock(raw: unknown): CaptureBlock | null {
   return block;
 }
 
-function sanitizeBlocks(value: unknown, orientation: DesignOrientation): CaptureBlock[] {
-  const out: CaptureBlock[] = [];
+function sanitizeBlocks(value: unknown, screen: DesignScreen, orientation: DesignOrientation): ScreenBlock[] {
+  const out: ScreenBlock[] = [];
   for (const raw of Array.isArray(value) ? value : []) {
-    const block = sanitizeBlock(raw);
+    const block = sanitizeBlock(raw, screen);
     if (!block || out.length >= MAX_BLOCKS) continue;
     if (out.some((b) => b.id === block.id || (b.type === block.type && !REPEATABLE_BLOCKS.includes(block.type)))) continue;
     out.push(block);
   }
   // A required block that went missing comes back at its usual place.
-  const fallback = blocksOf("panel", orientation);
-  for (const type of REQUIRED_BLOCKS) {
+  const fallback = blocksOf(screen, SCREEN_SPECS[screen].base, orientation);
+  for (const type of SCREEN_SPECS[screen].required) {
     if (!out.some((b) => b.type === type)) out.push(fallback.find((b) => b.type === type)!);
   }
   return out;
 }
 
 /** null = no free layout: the screen keeps the layout of the kiosk style. */
-export function sanitizeCaptureDesign(value: unknown): CaptureDesign | null {
+export function sanitizeScreenDesign(screen: DesignScreen, value: unknown): ScreenDesign | null {
   if (!isObj(value) || !Array.isArray(value.landscape) || !Array.isArray(value.portrait)) return null;
   return {
     enabled: value.enabled === true,
     showSteps: value.showSteps !== false,
-    landscape: sanitizeBlocks(value.landscape, "landscape"),
-    portrait: sanitizeBlocks(value.portrait, "portrait"),
+    ...(screen === "idle" ? { tapAnywhere: value.tapAnywhere !== false, coverDim: Math.round(num(value.coverDim, 0, 80) ?? 30) } : {}),
+    landscape: sanitizeBlocks(value.landscape, screen, "landscape"),
+    portrait: sanitizeBlocks(value.portrait, screen, "portrait"),
   };
 }
 
@@ -234,28 +321,41 @@ export function photoColumns(count: number, width: number, height: number): numb
   return best;
 }
 
-const PRESSABLE: readonly BlockType[] = ["shutter", "mode", "zoom", "mirror", "filter", "continue"];
-const overlaps = (a: CaptureBlock, b: CaptureBlock) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+const PRESSABLE: readonly BlockType[] = ["shutter", "start", "mode", "zoom", "mirror", "filter", "continue"];
+/** The block each screen is about: nothing may lie on top of it. */
+const MAIN_ACTION: readonly BlockType[] = ["shutter", "start"];
+/** Blocks made of words: two of them on the same spot cannot be read. */
+const WORDS: readonly BlockType[] = ["logo", "headline", "subheadline", "promo", "title", "text", "marquee"];
+const overlaps = (a: ScreenBlock, b: ScreenBlock) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
 /** Problems a customer would run into on a screen of the given size (CSS px). */
-export function designWarnings(blocks: CaptureBlock[], width: number, height: number): { id: string; message: string }[] {
+export function designWarnings(blocks: ScreenBlock[], width: number, height: number): { id: string; message: string }[] {
   const warnings: { id: string; message: string }[] = [];
   const visible = blocks.filter((b) => !b.hidden);
+  const above = (a: ScreenBlock, b: ScreenBlock) => a.z > b.z || (a.z === b.z && visible.indexOf(a) > visible.indexOf(b));
   for (const block of visible) {
     const short = Math.min((block.w / 100) * width, (block.h / 100) * height);
     if (block.type === "shutter" && short < 80) warnings.push({ id: block.id, message: "Tombol jepret terlalu kecil untuk ditekan dengan mudah (minimal 80 px)." });
+    else if (block.type === "start" && short < 56) warnings.push({ id: block.id, message: "Tombol mulai terlalu kecil untuk ditekan dengan mudah (minimal 56 px)." });
     else if (PRESSABLE.includes(block.type) && short < 40) warnings.push({ id: block.id, message: `${BLOCK_LABEL[block.type]} terlalu kecil untuk jari (minimal 40 px).` });
     if (block.type === "live" && (block.w * block.h) / 10000 < 0.2) warnings.push({ id: block.id, message: "Live view sangat kecil, pelanggan sulit melihat posenya." });
   }
-  const shutter = visible.find((b) => b.type === "shutter");
-  if (shutter) {
+  for (const action of visible.filter((b) => MAIN_ACTION.includes(b.type))) {
     // "continue" only shows once the photos are taken, so it may share the shutter's place.
     for (const other of visible) {
-      const above = other.z > shutter.z || (other.z === shutter.z && visible.indexOf(other) > visible.indexOf(shutter));
-      if (other !== shutter && other.type !== "continue" && above && overlaps(other, shutter)) {
-        warnings.push({ id: other.id, message: `${BLOCK_LABEL[other.type]} menutupi tombol jepret.` });
+      if (other !== action && other.type !== "continue" && above(other, action) && overlaps(other, action)) {
+        warnings.push({ id: other.id, message: `${BLOCK_LABEL[other.type]} menutupi ${BLOCK_LABEL[action.type].toLowerCase()}.` });
       }
     }
   }
+  const words = visible.filter((b) => WORDS.includes(b.type));
+  words.forEach((a, i) => {
+    for (const b of words.slice(i + 1)) {
+      if (overlaps(a, b)) warnings.push({ id: b.id, message: `${BLOCK_LABEL[a.type]} dan ${BLOCK_LABEL[b.type].toLowerCase()} saling menimpa.` });
+    }
+  });
   return warnings;
 }
+
+export const sanitizeCaptureDesign = (value: unknown) => sanitizeScreenDesign("capture", value);
+export const sanitizeIdleDesign = (value: unknown) => sanitizeScreenDesign("idle", value);

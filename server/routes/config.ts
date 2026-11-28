@@ -25,7 +25,7 @@ import { resolveFrameUrl } from "../lib/frameUrl.js";
 import multer from "multer";
 import { transcodeToMp4 } from "../lib/ffmpeg.js";
 import { sanitizeBrandTheme, sanitizeCustomFonts, sanitizeScreenBackgrounds } from "../lib/kioskTheme.js";
-import { sanitizeCaptureDesign } from "../lib/captureDesign.js";
+import { sanitizeScreenDesign } from "../lib/screenDesign.js";
 
 export const configRouter = Router();
 
@@ -270,10 +270,11 @@ configRouter.patch("/kiosk-config", requireAdminAuth, async (req, res) => {
       if (uploaded) images.screenBackgrounds = backgrounds;
     }
 
-    // The free photo session layout (lib/captureDesign.ts). Its pictures go to file storage like every other image.
-    if (body.captureDesign !== undefined) {
-      const design = sanitizeCaptureDesign(body.captureDesign);
-      const storedByData = new Map<string, string>(); // the same picture is often used in both orientations
+    // Free screen layouts (lib/screenDesign.ts). Their pictures go to file storage like every other image.
+    const storedByData = new Map<string, string>(); // the same picture is often used on both orientations and screens
+    for (const [key, screen] of [["captureDesign", "capture"], ["idleDesign", "idle"]] as const) {
+      if (body[key] === undefined) continue;
+      const design = sanitizeScreenDesign(screen, body[key]);
       let uploaded = false;
       for (const block of design ? [...design.landscape, ...design.portrait] : []) {
         if (!block.image?.startsWith("data:")) continue;
@@ -287,8 +288,8 @@ configRouter.patch("/kiosk-config", requireAdminAuth, async (req, res) => {
         block.image = url;
         uploaded = true;
       }
-      clean.captureDesign = design;
-      if (uploaded) images.captureDesign = design;
+      clean[key] = design;
+      if (uploaded) images[key] = design;
     }
     for (const key of KIOSK_CONFIG_IMAGES) {
       if (body[key] === undefined) continue;

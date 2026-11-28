@@ -2,25 +2,15 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type R
 import { motion } from "framer-motion";
 import { Icon } from "./Icons";
 import StepProgress from "./StepProgress";
-import { photoColumns, type CaptureBlock, type CaptureDesign, type DesignOrientation } from "../../../../server/lib/captureDesign";
+import { BlockBox, BlockButton, CustomBlockContent, PILL, isStyled, surface, textSize, tint } from "./FreeBlocks";
+import { photoColumns, type DesignOrientation, type ScreenBlock, type ScreenDesign } from "../../../../server/lib/screenDesign";
 import type { BrandTheme } from "../../../../server/lib/kioskTheme";
 
-// Renders the photo session screen from the tenant's free layout (see server/lib/captureDesign.ts). Only drawing lives
+// Renders the photo session screen from the tenant's free layout (see server/lib/screenDesign.ts). Only drawing lives
 // here: everything a block does is handed in by SesiFoto, so the capture logic is the same for every layout.
 
-export function useDesignOrientation(): DesignOrientation {
-  const read = (): DesignOrientation => (window.innerWidth >= window.innerHeight ? "landscape" : "portrait");
-  const [orientation, setOrientation] = useState<DesignOrientation>(read);
-  useEffect(() => {
-    const onResize = () => setOrientation(read());
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, []);
-  return orientation;
-}
-
 export interface FreeCaptureProps {
-  design: CaptureDesign;
+  design: ScreenDesign;
   orientation: DesignOrientation;
   theme: BrandTheme;
   /** The camera picture with its loading/error/countdown layers. */
@@ -47,34 +37,7 @@ export interface FreeCaptureProps {
   next: { state: "all" | "early" | null; busy: boolean; onClick: () => void };
 }
 
-const tint = (color: string, opacity: number | undefined) => (opacity === undefined || opacity >= 100 ? color : `color-mix(in srgb, ${color} ${opacity}%, transparent)`);
-
-/** Text that follows the size of its block (container query units). */
-const textSize = (block: CaptureBlock, byHeight: number, byWidth: number) => `calc(min(${byHeight}cqh, ${byWidth}cqw) * ${(block.textScale ?? 100) / 100})`;
-
-interface Look {
-  bg: string;
-  color: string;
-  radius: number;
-}
-/** Floating controls: readable on top of the camera as well as on a plain background. */
-const PILL: Look = { bg: "rgba(10, 12, 20, 0.58)", color: "#FFFFFF", radius: 999 };
-
-function surface(block: CaptureBlock, look: Look): CSSProperties {
-  const borderWidth = block.borderWidth ?? (block.border ? 2 : 0);
-  return {
-    background: block.bg ? tint(block.bg, block.bgOpacity) : look.bg,
-    color: block.color ?? look.color,
-    borderRadius: block.radius ?? look.radius,
-    borderStyle: "solid",
-    borderWidth,
-    borderColor: block.border ?? "transparent",
-  };
-}
-
-const isStyled = (block: CaptureBlock) => Boolean(block.bg || block.color || block.border || block.borderWidth !== undefined || block.radius !== undefined);
-
-function Shutter({ block, theme, shutter }: { block: CaptureBlock; theme: BrandTheme; shutter: FreeCaptureProps["shutter"] }) {
+function Shutter({ block, theme, shutter }: { block: ScreenBlock; theme: BrandTheme; shutter: FreeCaptureProps["shutter"] }) {
   const [imageFailed, setImageFailed] = useState(false);
   useEffect(() => setImageFailed(false), [block.image]);
   const picture = block.image && !imageFailed ? block.image : null;
@@ -121,17 +84,7 @@ function Shutter({ block, theme, shutter }: { block: CaptureBlock; theme: BrandT
   );
 }
 
-/** One button filling its block (mirror, filter, continue). */
-function BlockButton({ block, icon, text, onClick, disabled, pressed }: { block: CaptureBlock; icon?: string; text: string; onClick: () => void; disabled?: boolean; pressed?: boolean }) {
-  return (
-    <button type="button" onClick={onClick} disabled={disabled} aria-pressed={pressed} className="flex h-full w-full items-center justify-center gap-[0.4em] overflow-hidden rounded-full px-[4cqw] font-semibold backdrop-blur-md transition disabled:opacity-60" style={{ ...surface(block, PILL), fontSize: textSize(block, 34, 17) }}>
-      {icon && !block.hideIcon && <span className="flex shrink-0" style={{ width: "1.25em" }}><Icon name={icon} className="h-auto w-full" /></span>}
-      <span className="truncate">{block.label ?? text}</span>
-    </button>
-  );
-}
-
-function PhotoList({ block, props }: { block: CaptureBlock; props: FreeCaptureProps }) {
+function PhotoList({ block, props }: { block: ScreenBlock; props: FreeCaptureProps }) {
   const ref = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   useEffect(() => {
@@ -154,21 +107,18 @@ function PhotoList({ block, props }: { block: CaptureBlock; props: FreeCapturePr
   );
 }
 
-function BlockContent({ block, props }: { block: CaptureBlock; props: FreeCaptureProps }): ReactNode {
+function BlockContent({ block, props }: { block: ScreenBlock; props: FreeCaptureProps }): ReactNode {
   switch (block.type) {
     case "shutter":
       return props.next.state === "all" ? null : <Shutter block={block} theme={props.theme} shutter={props.shutter} />;
     case "photos":
       return <PhotoList block={block} props={props} />;
     case "title":
-    case "text": {
-      const text = block.label ?? (block.type === "title" ? props.headline : "Teks");
       return (
-        <div className={`flex h-full w-full items-center justify-center overflow-hidden text-center leading-tight ${block.type === "title" ? "font-display font-semibold" : "font-medium"}`} style={{ ...surface(block, { bg: "transparent", color: "var(--kiosk-text)", radius: 12 }), fontSize: textSize(block, 58, 12) }}>
-          <span className="line-clamp-3 px-1">{text}</span>
+        <div className="flex h-full w-full items-center justify-center overflow-hidden text-center font-display font-semibold leading-tight" style={{ ...surface(block, { bg: "transparent", color: "var(--kiosk-text)", radius: 12 }), fontSize: textSize(block, 58, 12) }}>
+          <span className="line-clamp-3 px-1">{block.label ?? props.headline}</span>
         </div>
       );
-    }
     case "counter":
     case "timer": {
       if (block.type === "timer" && !props.timer) return null;
@@ -219,16 +169,12 @@ function BlockContent({ block, props }: { block: CaptureBlock; props: FreeCaptur
         </button>
       );
     }
-    case "image":
-      return block.image ? (
-        <img src={block.image} alt="" draggable={false} className="pointer-events-none h-full w-full" style={{ objectFit: block.fit ?? "contain", borderRadius: block.radius ?? 0 }} />
-      ) : null;
     default:
-      return null;
+      return <CustomBlockContent block={block} />;
   }
 }
 
-function LiveBlock({ block, props }: { block: CaptureBlock; props: FreeCaptureProps }) {
+function LiveBlock({ block, props }: { block: ScreenBlock; props: FreeCaptureProps }) {
   const shape = block.shape ?? "fill";
   const radius = block.radius ?? 24;
   const clip: CSSProperties =
@@ -262,15 +208,10 @@ export default function FreeCaptureLayout(props: FreeCaptureProps) {
       {props.design.showSteps && <StepProgress current="capture" />}
       {blocks.map((block) =>
         block.hidden ? null : (
-          <div
-            key={block.id}
-            data-block={block.type}
-            // The continue block is empty until it is needed, and must not swallow taps meant for what is under it.
-            className={`absolute ${block.type === "continue" && !props.next.state ? "pointer-events-none" : ""} ${block.type === "shutter" && props.next.state === "all" ? "pointer-events-none" : ""}`}
-            style={{ left: `${block.x}%`, top: `${block.y}%`, width: `${block.w}%`, height: `${block.h}%`, zIndex: 10 + block.z, containerType: "size" }}
-          >
+          // The continue block is empty until it is needed (and the shutter once all is shot): no taps may get stuck in them.
+          <BlockBox key={block.id} block={block} className={(block.type === "continue" && !props.next.state) || (block.type === "shutter" && props.next.state === "all") ? "pointer-events-none" : ""}>
             {block.type === "live" ? <LiveBlock block={block} props={props} /> : <BlockContent block={block} props={props} />}
-          </div>
+          </BlockBox>
         ),
       )}
       {filters?.open && (

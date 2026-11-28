@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { Link } from "wouter";
 import { useBoothConfig, useConfigSync } from "@/lib/boothConfigStore";
-import { isViewOnlyAdmin } from "@/lib/api";
+import { api, isViewOnlyAdmin } from "@/lib/api";
 import { imageFileToDataUrl } from "@/lib/imageDownscale";
 import { pushToast } from "@/lib/toastStore";
 import { PREVIEW_CONFIG_MESSAGE, PREVIEW_MESSAGE, PREVIEW_PING_MESSAGE, PREVIEW_READY_MESSAGE } from "@/lib/previewMode";
@@ -11,25 +11,31 @@ import {
   BLOCK_LABEL,
   MAX_BLOCKS,
   REPEATABLE_BLOCKS,
-  REQUIRED_BLOCKS,
-  TEMPLATE_IDS,
-  TEMPLATE_INFO,
+  SCREEN_SPECS,
   designWarnings,
   fitBox,
-  sanitizeCaptureDesign,
+  sanitizeScreenDesign,
   templateDesign,
   type BlockShape,
-  type CaptureBlock,
-  type CaptureDesign,
+  type BlockType,
   type DesignOrientation,
-} from "../../../server/lib/captureDesign";
+  type DesignScreen,
+  type ScreenBlock,
+  type ScreenDesign,
+} from "../../../server/lib/screenDesign";
 
-// UI Builder for the photo session screen. The canvas is the REAL kiosk in an iframe (preview mode, sample camera) and the
+// UI Builder for the start screen and the photo session screen. The canvas is the REAL kiosk in an iframe (preview mode, sample camera) and the
 // draggable boxes lie on top of it: block geometry is in % of the screen, so the overlay always matches what is drawn.
 // Editing changes a draft kept in this browser; booths only get it on "Terbitkan".
 
-const DRAFT_KEY = "studiodo-capture-draft";
-const PREVIOUS_KEY = "studiodo-capture-previous";
+const CONFIG_KEY = { capture: "captureDesign", idle: "idleDesign" } as const;
+const draftKey = (screen: DesignScreen) => `studiodo-${screen}-draft`;
+const previousKey = (screen: DesignScreen) => `studiodo-${screen}-previous`;
+const LABELLED: readonly BlockType[] = ["shutter", "title", "text", "mirror", "continue", "headline", "subheadline", "start", "promo", "marquee"];
+const TEXTUAL: readonly BlockType[] = ["shutter", "title", "text", "counter", "timer", "mode", "zoom", "mirror", "filter", "continue", "headline", "subheadline", "start", "promo", "marquee"];
+const WITH_ICON: readonly BlockType[] = ["shutter", "counter", "timer", "mirror", "filter", "start", "promo"];
+const ALIGNABLE: readonly BlockType[] = ["text", "headline", "subheadline", "promo", "logo", "banner"];
+const UNSTYLED: readonly BlockType[] = ["live", "image", "video", "logo", "banner"];
 
 const SCREENS = [
   { id: "tablet", label: "Tablet 10–11″ (1280×800)", long: 1280, short: 800 },
@@ -37,19 +43,29 @@ const SCREENS = [
   { id: "kiosk", label: "Layar kiosk (1920×1080)", long: 1920, short: 1080 },
 ] as const;
 
+/** A new start screen design respects what the tenant already switched off. */
+function freshDesign(screen: DesignScreen, template?: string): ScreenDesign {
+  const design = templateDesign(screen, template);
+  if (screen !== "idle") return design;
+  const config = useBoothConfig.getState().config;
+  const off = new Set<BlockType>([...(config.idleShowHeadline === false ? ["headline" as const] : []), ...(config.idleShowSubheadline === false ? ["subheadline" as const] : [])]);
+  const apply = (list: ScreenBlock[]) => list.map((b) => (off.has(b.type) ? { ...b, hidden: true } : b));
+  return { ...design, landscape: apply(design.landscape), portrait: apply(design.portrait) };
+}
+
 /** Properties that describe where a block is on ONE orientation; everything else is its look. */
 const GEOMETRY = new Set(["x", "y", "w", "h", "z", "hidden", "columns"]);
-type Patch = Partial<Omit<CaptureBlock, "id" | "type">>;
+type Patch = Partial<Omit<ScreenBlock, "id" | "type">>;
 type Handle = "move" | "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
 
-function readDesign(key: string): CaptureDesign | null {
+function readDesign(screen: DesignScreen, key: string): ScreenDesign | null {
   try {
-    return sanitizeCaptureDesign(JSON.parse(localStorage.getItem(key) ?? "null"));
+    return sanitizeScreenDesign(screen, JSON.parse(localStorage.getItem(key) ?? "null"));
   } catch {
     return null;
   }
 }
-function writeDesign(key: string, design: CaptureDesign | null) {
+function writeDesign(key: string, design: ScreenDesign | null) {
   try {
     if (design) localStorage.setItem(key, JSON.stringify(design));
     else localStorage.removeItem(key);
@@ -59,7 +75,7 @@ function writeDesign(key: string, design: CaptureDesign | null) {
   }
 }
 /** Compares designs without caring whether the free layout is switched on, or in which order their properties were written. */
-const fingerprint = (design: CaptureDesign | null) => (design ? JSON.stringify(sanitizeCaptureDesign({ ...design, enabled: true })) : "");
+const fingerprint = (screen: DesignScreen, design: ScreenDesign | null) => (design ? JSON.stringify(sanitizeScreenDesign(screen, { ...design, enabled: true })) : "");
 
 const SNAP = 0.8;
 /** Pulls a moving edge/centre onto the screen's and the other blocks' edges and centres. */
@@ -85,31 +101,35 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 
 const ghostButton = "rounded-lg border border-fg/15 px-3 py-2 text-xs font-semibold transition enabled:hover:border-accent enabled:hover:text-accent disabled:opacity-35";
 
-export default function CaptureDesigner() {
+export default function ScreenDesigner({ screen }: { screen: DesignScreen }) {
+  const spec = SCREEN_SPECS[screen];
+  const configKey = CONFIG_KEY[screen];
   const config = useBoothConfig((s) => s.config);
   const update = useBoothConfig((s) => s.update);
   const syncState = useConfigSync();
-  const published = config.captureDesign;
+  const published = config[configKey];
 
-  const [draft, setDraft] = useState<CaptureDesign>(() => readDesign(DRAFT_KEY) ?? published ?? templateDesign("panel"));
+  const [draft, setDraft] = useState<ScreenDesign>(() => readDesign(screen, draftKey(screen)) ?? published ?? freshDesign(screen));
   const [orientation, setOrientation] = useState<DesignOrientation>("landscape");
   const [screenId, setScreenId] = useState<(typeof SCREENS)[number]["id"]>("tablet");
-  const [selectedId, setSelectedId] = useState<string | null>("shutter");
+  const firstSelected = screen === "capture" ? "shutter" : "start";
+  const [selectedId, setSelectedId] = useState<string | null>(firstSelected);
   const [bothOrientations, setBothOrientations] = useState(true);
   const [testing, setTesting] = useState(false);
   const [guides, setGuides] = useState<{ x: number | null; y: number | null }>({ x: null, y: null });
   const [ready, setReady] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [holder, setHolder] = useState({ width: 900, height: 600 });
-  const [history, setHistory] = useState<{ past: CaptureDesign[]; future: CaptureDesign[] }>({ past: [], future: [] });
-  const [previous, setPrevious] = useState<CaptureDesign | null>(() => readDesign(PREVIOUS_KEY));
+  const [history, setHistory] = useState<{ past: ScreenDesign[]; future: ScreenDesign[] }>({ past: [], future: [] });
+  const [previous, setPrevious] = useState<ScreenDesign | null>(() => readDesign(screen, previousKey(screen)));
+  const [uploading, setUploading] = useState(false);
 
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const holderRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const draftRef = useRef(draft);
   draftRef.current = draft;
-  const drag = useRef<{ id: string; handle: Handle; startX: number; startY: number; box: CaptureBlock; before: CaptureDesign } | null>(null);
+  const drag = useRef<{ id: string; handle: Handle; startX: number; startY: number; box: ScreenBlock; before: ScreenDesign } | null>(null);
   const lastEdit = useRef<{ key: string; at: number }>({ key: "", at: 0 });
   const sentRef = useRef<Record<string, string>>({});
 
@@ -121,9 +141,9 @@ export default function CaptureDesigner() {
   const selected = blocks.find((b) => b.id === selectedId) ?? null;
   const warnings = useMemo(() => designWarnings(blocks, width, height), [blocks, width, height]);
   const live = Boolean(published?.enabled);
-  const unpublished = fingerprint(draft) !== fingerprint(published);
+  const unpublished = fingerprint(screen, draft) !== fingerprint(screen, published);
 
-  useEffect(() => { writeDesign(DRAFT_KEY, draft); }, [draft]);
+  useEffect(() => { writeDesign(draftKey(screen), draft); }, [screen, draft]);
 
   useEffect(() => {
     const element = holderRef.current;
@@ -159,7 +179,7 @@ export default function CaptureDesigner() {
   // Only what changed is sent: logos, fonts and pictures are large.
   useEffect(() => {
     if (!ready) return;
-    const next = { ...config, captureDesign: { ...draft, enabled: true } } as unknown as Record<string, unknown>;
+    const next = { ...config, [configKey]: { ...draft, enabled: true } } as unknown as Record<string, unknown>;
     const patch: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(next)) {
       const json = JSON.stringify(value);
@@ -169,19 +189,19 @@ export default function CaptureDesigner() {
       }
     }
     if (Object.keys(patch).length) post({ type: PREVIEW_CONFIG_MESSAGE, config: patch });
-  }, [ready, config, draft, post]);
+  }, [ready, config, configKey, draft, post]);
 
   useEffect(() => {
     if (!ready) return;
-    const timer = window.setTimeout(() => post({ type: PREVIEW_MESSAGE, stage: "capture" }), 200);
+    const timer = window.setTimeout(() => post({ type: PREVIEW_MESSAGE, stage: screen }), 200);
     return () => window.clearTimeout(timer);
-  }, [ready, post]);
+  }, [ready, post, screen]);
 
   // ------------------------------------------------------------------ editing
-  const remember = useCallback((before: CaptureDesign) => setHistory((h) => ({ past: [...h.past.slice(-59), before], future: [] })), []);
+  const remember = useCallback((before: ScreenDesign) => setHistory((h) => ({ past: [...h.past.slice(-59), before], future: [] })), []);
 
   /** A change from a button or field. Quick repeats of the same one (a slider being dragged) are one undo step. */
-  const change = useCallback((key: string, next: (design: CaptureDesign) => CaptureDesign) => {
+  const change = useCallback((key: string, next: (design: ScreenDesign) => ScreenDesign) => {
     const now = Date.now();
     if (lastEdit.current.key !== key || now - lastEdit.current.at > 700) remember(draftRef.current);
     lastEdit.current = { key, at: now };
@@ -192,11 +212,11 @@ export default function CaptureDesigner() {
 
   const patchBlock = useCallback((id: string, patch: Patch) => {
     change(`${orientation}:${id}:${Object.keys(patch).join()}`, (design) => {
-      const apply = (list: CaptureBlock[], here: boolean) =>
+      const apply = (list: ScreenBlock[], here: boolean) =>
         list.map((block) => {
           if (block.id !== id) return block;
           const part = here ? patch : bothOrientations ? (Object.fromEntries(Object.entries(patch).filter(([k]) => !GEOMETRY.has(k))) as Patch) : {};
-          const merged = { ...block, ...part } as CaptureBlock;
+          const merged = { ...block, ...part } as ScreenBlock;
           for (const [k, v] of Object.entries(part)) if (v === undefined) delete (merged as unknown as Record<string, unknown>)[k];
           return merged;
         });
@@ -204,28 +224,29 @@ export default function CaptureDesigner() {
     });
   }, [change, orientation, bothOrientations]);
 
-  const setBox = (id: string, box: Partial<Pick<CaptureBlock, "x" | "y" | "w" | "h">>) => {
+  const setBox = (id: string, box: Partial<Pick<ScreenBlock, "x" | "y" | "w" | "h">>) => {
     const block = draftRef.current[orientation].find((b) => b.id === id);
     if (block) patchBlock(id, fitBox({ ...block, ...box }));
   };
 
-  const addBlock = (type: "text" | "image", extra: Patch) => {
+  const addBlock = (type: "text" | "image" | "video" | "marquee", extra: Patch) => {
     if (Math.max(draft.landscape.length, draft.portrait.length) >= MAX_BLOCKS) return pushToast({ type: "error", title: `Maksimal ${MAX_BLOCKS} blok` });
     const id = `${type}-${Date.now().toString(36)}`;
-    const block: CaptureBlock = { id, type, x: 35, y: 40, w: 30, h: type === "text" ? 8 : 18, z: 8, ...extra };
+    const size = type === "marquee" ? { x: 0, y: 2, w: 100, h: 8 } : { x: 35, y: 40, w: 30, h: type === "text" ? 8 : type === "video" ? 30 : 18 };
+    const block: ScreenBlock = { id, type, ...size, z: 8, ...extra };
     // New blocks exist in both orientations, so the other one is never forgotten.
     change(`add:${id}`, (design) => ({ ...design, landscape: [...design.landscape, block], portrait: [...design.portrait, { ...block }] }));
     setSelectedId(id);
   };
 
-  const removeBlock = useCallback((block: CaptureBlock) => {
+  const removeBlock = useCallback((block: ScreenBlock) => {
     if (REPEATABLE_BLOCKS.includes(block.type)) {
       change(`remove:${block.id}`, (design) => ({ ...design, landscape: design.landscape.filter((b) => b.id !== block.id), portrait: design.portrait.filter((b) => b.id !== block.id) }));
       setSelectedId(null);
-    } else if (!REQUIRED_BLOCKS.includes(block.type)) {
+    } else if (!spec.required.includes(block.type)) {
       patchBlock(block.id, { hidden: true });
     }
-  }, [change, patchBlock]);
+  }, [change, patchBlock, spec]);
 
   const undo = useCallback(() => {
     setHistory((h) => {
@@ -278,7 +299,7 @@ export default function CaptureDesigner() {
   }, [orientation, selectedId, patchBlock, removeBlock, undo, redo]);
 
   // ------------------------------------------------------------------ dragging on the canvas
-  const startDrag = (event: ReactPointerEvent, block: CaptureBlock, handle: Handle) => {
+  const startDrag = (event: ReactPointerEvent, block: ScreenBlock, handle: Handle) => {
     event.stopPropagation();
     event.preventDefault();
     setSelectedId(block.id);
@@ -330,7 +351,7 @@ export default function CaptureDesigner() {
     const current = drag.current;
     drag.current = null;
     setGuides({ x: null, y: null });
-    if (current && fingerprint(current.before) !== fingerprint(draftRef.current)) {
+    if (current && fingerprint(screen, current.before) !== fingerprint(screen, draftRef.current)) {
       remember(current.before);
       lastEdit.current = { key: "", at: 0 };
     }
@@ -342,23 +363,75 @@ export default function CaptureDesigner() {
     const serious = (["landscape", "portrait"] as const).flatMap((o) => designWarnings(draft[o], o === "landscape" ? device.long : device.short, o === "landscape" ? device.short : device.long).map((w) => `• ${o === "landscape" ? "Lebar" : "Tegak"}: ${w.message}`));
     if (serious.length && !window.confirm(`Ada yang perlu diperhatikan:\n\n${serious.join("\n")}\n\nTetap terbitkan?`)) return;
     if (published) {
-      writeDesign(PREVIOUS_KEY, published);
+      writeDesign(previousKey(screen), published);
       setPrevious(published);
     }
-    update({ captureDesign: { ...draft, enabled: true } });
-    pushToast({ type: "success", title: "Layout Sesi foto diterbitkan" });
+    update({ [configKey]: { ...draft, enabled: true } });
+    pushToast({ type: "success", title: `Layout ${spec.label} diterbitkan` });
   };
 
   const switchOff = () => {
     if (!published || !window.confirm("Booth akan kembali memakai layout bawaan gaya kiosk. Desainmu tetap tersimpan. Lanjutkan?")) return;
-    update({ captureDesign: { ...published, enabled: false } });
+    update({ [configKey]: { ...published, enabled: false } });
   };
 
-  const applyTemplate = (id: (typeof TEMPLATE_IDS)[number]) => {
-    if (!window.confirm(`Ganti susunan lebar dan tegak dengan template “${TEMPLATE_INFO[id].label}”? Bisa diurungkan.`)) return;
-    change(`template:${id}:${Date.now()}`, (design) => ({ ...templateDesign(id), showSteps: design.showSteps }));
-    setSelectedId("shutter");
+  const applyTemplate = (id: string) => {
+    if (!window.confirm(`Ganti susunan lebar dan tegak dengan template “${spec.templates[id].label}”? Teks, gambar, dan gaya tambahanmu ikut terganti. Bisa diurungkan.`)) return;
+    // Screen-wide options stay; only the blocks are replaced.
+    change(`template:${id}:${Date.now()}`, (design) => ({ ...design, landscape: freshDesign(screen, id).landscape, portrait: freshDesign(screen, id).portrait }));
+    setSelectedId(firstSelected);
   };
+
+  /** Brings over what was added with the old element mover ("Atur posisi elemen"), which a free layout replaces. */
+  const importFromScreenBuilder = async () => {
+    setUploading(true);
+    try {
+      const found: Record<DesignOrientation, ScreenBlock[]> = { landscape: [], portrait: [] };
+      for (const o of ["landscape", "portrait"] as const) {
+        const result = await api.getScreenLayout("idle", o);
+        const custom = (result?.elements ?? []).filter((el) => el.id.startsWith("custom-") && !el.hidden && ["text", "image", "video", "marquee"].includes(el.type));
+        custom.forEach((el, index) => {
+          const type = el.type as "text" | "image" | "video" | "marquee";
+          const source = el.src ?? (type === "image" ? el.content : undefined);
+          found[o].push({
+            id: `${type}-lama-${index}`, type, ...fitBox({ x: el.xPct, y: el.yPct, w: el.widthPct, h: el.heightPct }), z: Math.min(50, Math.max(0, Math.round(el.zIndex)) + 8),
+            ...(type === "text" || type === "marquee" ? { label: el.content?.slice(0, 80) } : {}),
+            ...(type === "video" ? { video: source } : type === "text" ? {} : { image: source }),
+            color: el.color, align: el.align, fit: el.fit, speed: el.speed, reverse: el.reverse,
+          });
+        });
+      }
+      if (!found.landscape.length && !found.portrait.length) return pushToast({ type: "error", title: "Tidak ada elemen tambahan", sub: "Layar awal belum punya elemen dari “Atur posisi elemen”." });
+      change(`import:${Date.now()}`, (design) => {
+        const merge = (list: ScreenBlock[], extra: ScreenBlock[]) => [...list.filter((b) => !extra.some((e) => e.id === b.id)), ...extra];
+        return sanitizeScreenDesign(screen, { ...design, landscape: merge(design.landscape, found.landscape), portrait: merge(design.portrait, found.portrait) }) ?? design;
+      });
+      pushToast({ type: "success", title: "Elemen lama sudah dipindahkan", sub: "Periksa ukuran huruf dan posisinya." });
+    } catch (error) {
+      pushToast({ type: "error", title: "Gagal mengambil elemen lama", sub: error instanceof Error ? error.message : undefined });
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const pickVideo = async (file: File, apply: (url: string) => void) => {
+    setUploading(true);
+    try {
+      if (file.size > 120 * 1024 * 1024) throw new Error("Video maksimal 120 MB.");
+      apply((await api.uploadBrandingVideo(file)).url);
+    } catch (error) {
+      pushToast({ type: "error", title: "Video tidak bisa dipakai", sub: error instanceof Error ? error.message : undefined });
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const videoButton = (label: string, onUrl: (url: string) => void) => (
+    <label className={`${ghostButton} inline-block text-center ${uploading ? "pointer-events-none opacity-40" : "cursor-pointer hover:border-accent hover:text-accent"}`}>
+      {uploading ? "Memproses…" : label}
+      <input type="file" accept="video/mp4,video/quicktime,.mp4,.mov" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void pickVideo(file, onUrl); event.target.value = ""; }} />
+    </label>
+  );
 
   const pickImage = async (file: File, apply: (dataUrl: string) => void) => {
     try {
@@ -377,15 +450,25 @@ export default function CaptureDesigner() {
   );
 
   const ordered = [...blocks].map((block, index) => ({ block, index })).sort((a, b) => b.block.z - a.block.z || b.index - a.index).map((entry) => entry.block);
-  const labelled = selected && ["shutter", "title", "text", "mirror", "continue"].includes(selected.type);
-  const textual = selected && ["shutter", "title", "text", "counter", "timer", "mode", "zoom", "mirror", "filter", "continue"].includes(selected.type);
-  const styled = selected && !["live", "image"].includes(selected.type);
+  const labelled = selected && LABELLED.includes(selected.type);
+  const textual = selected && TEXTUAL.includes(selected.type);
+  const styled = selected && !UNSTYLED.includes(selected.type);
+  const placeholder: Partial<Record<BlockType, string>> = {
+    title: config.captureHeadline || "Sesi Foto", continue: "Lanjut ke hasil", shutter: "mis. JEPRET",
+    headline: config.idleHeadline || "Judul besar", subheadline: config.idleSubheadline || "Subjudul",
+    start: config.idleStartText || "Sentuh layar untuk mulai", promo: config.promoText || "Teks promo",
+  };
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-canvas text-fg">
       <header className="flex flex-wrap items-center gap-3 border-b border-fg/10 bg-surface px-4 py-2.5">
         <Link href="/admin" className="flex items-center gap-1.5 text-sm font-medium text-fg/60 hover:text-fg"><Icon name="arrow-left" className="h-4 w-4" /> Kembali</Link>
-        <h1 className="font-display text-lg font-semibold">UI Builder · Sesi foto</h1>
+        <h1 className="font-display text-lg font-semibold">UI Builder</h1>
+        <nav className="inline-flex rounded-lg border border-fg/10 bg-fg/[0.04] p-0.5 text-xs font-semibold" aria-label="Layar yang diatur">
+          {(Object.keys(SCREEN_SPECS) as DesignScreen[]).map((key) => (
+            <Link key={key} href={`/admin/ui-builder/${key}`} aria-current={screen === key ? "page" : undefined} className={`rounded-md px-3 py-1.5 transition ${screen === key ? "bg-accent text-white shadow-sm" : "text-fg/50 hover:text-fg"}`}>{SCREEN_SPECS[key].label}</Link>
+          ))}
+        </nav>
         <div className="inline-flex rounded-lg border border-fg/10 bg-fg/[0.04] p-0.5 text-xs font-semibold">
           {(["landscape", "portrait"] as const).map((value) => (
             <button key={value} type="button" aria-pressed={orientation === value} onClick={() => setOrientation(value)} className={`rounded-md px-3 py-1.5 transition ${orientation === value ? "bg-surface text-fg shadow-sm" : "text-fg/50 hover:text-fg"}`}>{value === "landscape" ? "Lebar" : "Tegak"}</button>
@@ -396,7 +479,7 @@ export default function CaptureDesigner() {
         </select>
         <button type="button" onClick={undo} disabled={!history.past.length} title="Urungkan (Ctrl+Z)" aria-label="Urungkan" className="flex h-8 w-8 items-center justify-center rounded-lg text-fg/60 hover:bg-fg/[0.06] disabled:opacity-30"><Icon name="undo" className="h-4 w-4" /></button>
         <button type="button" onClick={redo} disabled={!history.future.length} title="Ulangi (Ctrl+Y)" aria-label="Ulangi" className="flex h-8 w-8 items-center justify-center rounded-lg text-fg/60 hover:bg-fg/[0.06] disabled:opacity-30"><Icon name="undo" className="h-4 w-4 -scale-x-100" /></button>
-        <button type="button" aria-pressed={testing} onClick={() => { if (testing) setReloadKey((k) => k + 1); setTesting((t) => !t); }} className={`${ghostButton} ${testing ? "!border-accent !text-accent" : ""}`}>{testing ? "Selesai mencoba" : "Coba jepret"}</button>
+        <button type="button" aria-pressed={testing} onClick={() => { if (testing) setReloadKey((k) => k + 1); setTesting((t) => !t); }} className={`${ghostButton} ${testing ? "!border-accent !text-accent" : ""}`}>{testing ? "Selesai mencoba" : screen === "capture" ? "Coba jepret" : "Coba layar"}</button>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <span role="status" title={syncState.message} className={`flex items-center gap-1.5 text-xs font-medium ${syncState.status === "error" ? "text-red-500" : unpublished || !live ? "text-amber-600" : "text-emerald-600"}`}>
             <span className={`h-2 w-2 rounded-full ${syncState.status === "error" ? "bg-red-500" : unpublished || !live ? "bg-amber-500" : "bg-emerald-500"}`} />
@@ -410,10 +493,10 @@ export default function CaptureDesigner() {
       <div className="grid min-h-0 flex-1 grid-cols-[248px_minmax(0,1fr)_320px]">
         <aside className="min-h-0 overflow-y-auto border-r border-fg/10 bg-surface">
           <Section title="Mulai dari template">
-            {TEMPLATE_IDS.map((id) => (
+            {Object.entries(spec.templates).map(([id, template]) => (
               <button key={id} type="button" onClick={() => applyTemplate(id)} className="block w-full rounded-lg border border-fg/10 px-3 py-2 text-left transition hover:border-accent">
-                <span className="block text-sm font-semibold">{TEMPLATE_INFO[id].label}</span>
-                <span className="block text-[11px] leading-snug text-fg/50">{TEMPLATE_INFO[id].hint}</span>
+                <span className="block text-sm font-semibold">{template.label}</span>
+                <span className="block text-[11px] leading-snug text-fg/50">{template.hint}</span>
               </button>
             ))}
             {published && <button type="button" disabled={!unpublished} onClick={() => change(`revert:${Date.now()}`, () => published)} className={`${ghostButton} w-full`}>Buang draf (pakai yang terbit)</button>}
@@ -422,8 +505,11 @@ export default function CaptureDesigner() {
           <Section title="Tambah">
             <div className="grid grid-cols-2 gap-2">
               <button type="button" onClick={() => addBlock("text", { label: "Tulis di sini" })} className={ghostButton}>+ Teks</button>
+              <button type="button" onClick={() => addBlock("marquee", { label: "Selamat datang ✦" })} className={ghostButton}>+ Teks berjalan</button>
               {fileButton("+ Gambar", (image) => addBlock("image", { image }))}
+              {videoButton("+ Video", (video) => addBlock("video", { video }))}
             </div>
+            {screen === "idle" && <button type="button" onClick={() => void importFromScreenBuilder()} disabled={uploading} className={`${ghostButton} w-full`}>Ambil elemen dari “Atur posisi elemen”</button>}
           </Section>
           <Section title="Blok di layar">
             <ul className="space-y-1">
@@ -433,7 +519,7 @@ export default function CaptureDesigner() {
                     {BLOCK_LABEL[block.type]}{block.type === "text" && block.label ? ` · ${block.label}` : ""}
                   </button>
                   {warnings.some((w) => w.id === block.id) && <span title="Ada peringatan" className="h-2 w-2 shrink-0 rounded-full bg-amber-500" />}
-                  {REQUIRED_BLOCKS.includes(block.type) ? (
+                  {spec.required.includes(block.type) ? (
                     <span className="shrink-0 px-2 text-[10px] font-semibold uppercase text-fg/35">wajib</span>
                   ) : (
                     <button type="button" role="switch" aria-checked={!block.hidden} aria-label={`Tampilkan ${BLOCK_LABEL[block.type]}`} onClick={() => patchBlock(block.id, { hidden: block.hidden ? undefined : true })} className="shrink-0 px-2 text-[11px] font-semibold text-fg/50 hover:text-accent">{block.hidden ? "Tampilkan" : "Sembunyikan"}</button>
@@ -441,10 +527,21 @@ export default function CaptureDesigner() {
                 </li>
               ))}
             </ul>
-            <label className="flex items-center gap-2 pt-1 text-sm">
-              <input type="checkbox" checked={draft.showSteps} onChange={(event) => change("steps", (design) => ({ ...design, showSteps: event.target.checked }))} />
-              Penanda langkah di atas
-            </label>
+            {screen === "capture" ? (
+              <label className="flex items-center gap-2 pt-1 text-sm">
+                <input type="checkbox" checked={draft.showSteps} onChange={(event) => change("steps", (design) => ({ ...design, showSteps: event.target.checked }))} />
+                Penanda langkah di atas
+              </label>
+            ) : (
+              <div className="space-y-3 pt-1">
+                <label className="flex items-start gap-2 text-sm leading-snug">
+                  <input type="checkbox" className="mt-0.5" checked={draft.tapAnywhere !== false} onChange={(event) => change("tap", (design) => ({ ...design, tapAnywhere: event.target.checked }))} />
+                  Sentuh di mana saja untuk mulai
+                </label>
+                {config.idleCoverUrl && <Amount unsetLabel="Bawaan" label="Gelapkan cover" unit="%" value={draft.coverDim} fallback={30} min={0} max={80} onChange={(coverDim) => change("dim", (design) => ({ ...design, coverDim: coverDim ?? 30 }))} />}
+                <p className="text-[11px] leading-snug text-fg/45">Logo, cover, banner, dan teks bawaan diambil dari Kustomisasi Kiosk. Selama desain ini aktif, elemen dari “Atur posisi elemen” di layar awal tidak ditampilkan.</p>
+              </div>
+            )}
           </Section>
         </aside>
 
@@ -454,7 +551,7 @@ export default function CaptureDesigner() {
               key={reloadKey}
               ref={iframeRef}
               src={src}
-              title="Kanvas Sesi foto"
+              title={`Kanvas ${spec.label}`}
               className="absolute left-0 top-0 border-0 bg-white"
               style={{ width, height, transform: `scale(${scale})`, transformOrigin: "top left" }}
             />
@@ -494,7 +591,7 @@ export default function CaptureDesigner() {
             )}
           </div>
           <p className="pointer-events-none absolute bottom-2 left-0 right-0 text-center text-[11px] text-fg/45">
-            {testing ? "Mode coba: tombol di layar berfungsi dengan kamera contoh. Tidak ada foto yang disimpan." : "Seret untuk memindah · tarik titik untuk mengubah ukuran · panah = geser halus (Shift = jauh) · “Lanjut ke hasil” baru muncul setelah foto lengkap"}
+            {testing ? "Mode coba: tombol di layar berfungsi dengan data contoh. Tidak ada foto atau sesi yang disimpan." : `Seret untuk memindah · tarik titik untuk mengubah ukuran · panah = geser halus (Shift = jauh)${screen === "capture" ? " · “Lanjut ke hasil” baru muncul setelah foto lengkap" : ""}`}
           </p>
         </main>
 
@@ -564,6 +661,53 @@ export default function CaptureDesigner() {
                 </Section>
               )}
 
+              {(selected.type === "logo" || selected.type === "banner") && (
+                <Section title="Gambar">
+                  <p className="text-[11px] leading-snug text-fg/45">Biasanya memakai {selected.type === "logo" ? "logo" : "banner"} dari Kustomisasi Kiosk. Kalau belum diisi, blok ini kosong.</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {fileButton("Pakai gambar lain", (image) => patchBlock(selected.id, { image }))}
+                    {selected.image && <button type="button" onClick={() => patchBlock(selected.id, { image: undefined })} className="text-xs font-semibold text-red-500 hover:underline">Kembali ke bawaan</button>}
+                  </div>
+                </Section>
+              )}
+
+              {selected.type === "start" && (
+                <Section title="Gambar tombol">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {fileButton(selected.image ? "Ganti gambar tombol" : "Pakai gambar sendiri", (image) => patchBlock(selected.id, { image }))}
+                    {selected.image && <button type="button" onClick={() => patchBlock(selected.id, { image: undefined })} className="text-xs font-semibold text-red-500 hover:underline">Hapus gambar</button>}
+                  </div>
+                </Section>
+              )}
+
+              {selected.type === "video" && (
+                <Section title="Video">
+                  {videoButton("Ganti video", (video) => patchBlock(selected.id, { video }))}
+                  <Chips<"cover" | "contain"> label="Cara memenuhi kotak" value={selected.fit} onChange={(fit) => patchBlock(selected.id, { fit })} options={[{ value: undefined, label: "Penuhi (potong)" }, { value: "contain", label: "Utuh" }]} />
+                  <Amount unsetLabel="Bawaan" label="Sudut membulat" value={selected.radius} fallback={0} min={0} max={200} onChange={(radius) => patchBlock(selected.id, { radius })} />
+                </Section>
+              )}
+
+              {selected.type === "marquee" && (
+                <Section title="Teks berjalan">
+                  <Amount unsetLabel="Bawaan" label="Lama satu putaran" unit=" dtk" value={selected.speed} fallback={25} min={5} max={60} onChange={(speed) => patchBlock(selected.id, { speed })} />
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={Boolean(selected.reverse)} onChange={(event) => patchBlock(selected.id, { reverse: event.target.checked ? true : undefined })} />
+                    Berjalan ke kanan
+                  </label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {fileButton(selected.image ? "Ganti logo" : "Tambah logo berjalan", (image) => patchBlock(selected.id, { image }))}
+                    {selected.image && <button type="button" onClick={() => patchBlock(selected.id, { image: undefined })} className="text-xs font-semibold text-red-500 hover:underline">Hapus logo</button>}
+                  </div>
+                </Section>
+              )}
+
+              {ALIGNABLE.includes(selected.type) && (
+                <Section title="Perataan">
+                  <Chips<"left" | "center" | "right"> label="Rata" value={selected.align} onChange={(align) => patchBlock(selected.id, { align })} options={[{ value: "left", label: "Kiri" }, { value: undefined, label: "Tengah" }, { value: "right", label: "Kanan" }]} />
+                </Section>
+              )}
+
               {selected.type === "image" && (
                 <Section title="Gambar">
                   {fileButton("Ganti gambar", (image) => patchBlock(selected.id, { image }))}
@@ -583,11 +727,11 @@ export default function CaptureDesigner() {
                   {labelled && (
                     <label className="block text-xs font-medium text-fg/55">
                       {selected.type === "shutter" ? "Tulisan di tombol (kosong = ikon saja)" : "Tulisan (kosong = bawaan)"}
-                      <input maxLength={80} value={selected.label ?? ""} placeholder={selected.type === "title" ? config.captureHeadline || "Sesi Foto" : selected.type === "continue" ? "Lanjut ke hasil" : selected.type === "shutter" ? "mis. JEPRET" : ""} onChange={(event) => patchBlock(selected.id, { label: event.target.value || undefined })} className="mt-1 w-full rounded-lg border border-fg/15 bg-surface px-2.5 py-2 text-sm" />
+                      <input maxLength={80} value={selected.label ?? ""} placeholder={placeholder[selected.type] ?? ""} onChange={(event) => patchBlock(selected.id, { label: event.target.value || undefined })} className="mt-1 w-full rounded-lg border border-fg/15 bg-surface px-2.5 py-2 text-sm" />
                     </label>
                   )}
                   <Amount unsetLabel="Bawaan" label="Ukuran huruf" unit="%" value={selected.textScale} fallback={100} min={40} max={300} onChange={(textScale) => patchBlock(selected.id, { textScale })} />
-                  {["shutter", "counter", "timer", "mirror", "filter"].includes(selected.type) && (
+                  {WITH_ICON.includes(selected.type) && (
                     <label className="flex items-center gap-2 text-sm">
                       <input type="checkbox" checked={!selected.hideIcon} onChange={(event) => patchBlock(selected.id, { hideIcon: event.target.checked ? undefined : true })} />
                       Tampilkan ikon

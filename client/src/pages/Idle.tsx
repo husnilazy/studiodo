@@ -10,6 +10,7 @@ import { usePositionableContext } from "@/lib/screenBuilder/PositionableContext"
 import Positionable from "@/components/Positionable";
 import { Icon } from "@/components/kiosk/Icons";
 import { resolveIdleLayout } from "@/lib/kioskStyles";
+import FreeIdleLayout from "@/components/kiosk/FreeIdleLayout";
 
 // A booth subscribed for events only: until one of its events is live there is nothing to sell, so say so instead of a "start" screen.
 function EventRequiredScreen() {
@@ -179,6 +180,17 @@ function IdleScreen() {
     },
     "aria-label": config.idleStartText,
   };
+
+  // The tenant's own layout (UI Builder) replaces every built-in one, including what the old screen builder added on top.
+  // The old builder's canvas keeps showing the built-in screen it edits.
+  const design = config.idleDesign;
+  if (design?.enabled && !positionable?.editMode) {
+    return (
+      <div {...(design.tapAnywhere !== false ? a11y : {})} className={`${rootClass} ${design.tapAnywhere !== false ? "" : "!cursor-default"}`}>
+        <FreeIdleLayout design={design} config={config} onStart={start} />
+      </div>
+    );
+  }
 
   // --- Rata kiri: big type on the left, the cover (or a soft accent shape) behind the right side ---
   if (layout === "left") {

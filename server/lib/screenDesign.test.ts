@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { MAX_BLOCKS, REQUIRED_BLOCKS, TEMPLATE_IDS, designWarnings, fitBox, photoColumns, sanitizeCaptureDesign, templateDesign } from "./captureDesign";
+import { MAX_BLOCKS, SCREEN_SPECS, designWarnings, fitBox, photoColumns, sanitizeCaptureDesign, sanitizeIdleDesign, sanitizeScreenDesign, templateDesign, type DesignScreen } from "./screenDesign";
 
 const SCREENS = { landscape: [1280, 800], portrait: [800, 1280] } as const;
 
+const CASES = (Object.keys(SCREEN_SPECS) as DesignScreen[]).flatMap((screen) => Object.keys(SCREEN_SPECS[screen].templates).map((id) => [screen, id] as const));
+
 describe("templates", () => {
-  it.each(TEMPLATE_IDS)("%s is valid and has no usability warnings on the tablet sizes", (id) => {
-    const design = templateDesign(id);
-    expect(sanitizeCaptureDesign(design)).toEqual(design);
+  it.each(CASES)("%s / %s is valid and has no usability warnings on the tablet sizes", (screen, id) => {
+    const design = templateDesign(screen, id);
+    expect(sanitizeScreenDesign(screen, design)).toEqual(design);
     for (const orientation of ["landscape", "portrait"] as const) {
       const [width, height] = SCREENS[orientation];
       expect(designWarnings(design[orientation], width, height)).toEqual([]);
@@ -21,7 +23,7 @@ describe("sanitizeCaptureDesign", () => {
 
   it("always keeps the blocks the booth cannot work without, visible", () => {
     const design = sanitizeCaptureDesign({ enabled: true, landscape: [{ id: "shutter", type: "shutter", x: 0, y: 0, w: 20, h: 20, z: 1, hidden: true }], portrait: [] })!;
-    for (const type of REQUIRED_BLOCKS) {
+    for (const type of SCREEN_SPECS.capture.required) {
       expect(design.landscape.find((b) => b.type === type)?.hidden).toBeUndefined();
       expect(design.portrait.some((b) => b.type === type)).toBe(true);
     }
@@ -54,7 +56,7 @@ describe("sanitizeCaptureDesign", () => {
 
   it("limits the number of blocks", () => {
     const many = Array.from({ length: 80 }, (_, i) => ({ id: `t${i}`, type: "text", x: 0, y: 0, w: 10, h: 10, z: 1 }));
-    expect(sanitizeCaptureDesign({ landscape: many, portrait: [] })!.landscape.length).toBeLessThanOrEqual(MAX_BLOCKS + REQUIRED_BLOCKS.length);
+    expect(sanitizeCaptureDesign({ landscape: many, portrait: [] })!.landscape.length).toBeLessThanOrEqual(MAX_BLOCKS + SCREEN_SPECS.capture.required.length);
   });
 });
 
@@ -70,10 +72,34 @@ describe("helpers", () => {
   });
 
   it("warns about a tiny or covered shutter", () => {
-    const blocks = templateDesign("panel").landscape.map((b) => (b.type === "shutter" ? { ...b, w: 5, h: 5 } : b));
+    const blocks = templateDesign("capture", "panel").landscape.map((b) => (b.type === "shutter" ? { ...b, w: 5, h: 5 } : b));
     blocks.push({ id: "cover", type: "image", x: 78, y: 80, w: 20, h: 18, z: 9 });
     const messages = designWarnings(blocks, 1280, 800).map((w) => w.message).join(" ");
     expect(messages).toContain("terlalu kecil");
     expect(messages).toContain("menutupi tombol jepret");
+  });
+});
+
+describe("start screen", () => {
+  it("keeps its own blocks, rejects photo session blocks and always has a start button", () => {
+    const design = sanitizeIdleDesign({
+      enabled: true,
+      coverDim: 500,
+      landscape: [
+        { id: "shutter", type: "shutter", x: 0, y: 0, w: 20, h: 20, z: 1 },
+        { id: "marquee-1", type: "marquee", x: 0, y: 0, w: 100, h: 10, z: 1, label: "Halo", speed: 999, reverse: true },
+        { id: "video-1", type: "video", x: 0, y: 20, w: 50, h: 40, z: 1, video: "data:video/mp4;base64,AAAA" },
+      ],
+      portrait: [],
+    })!;
+    expect(design.landscape.map((b) => b.type)).toEqual(["marquee", "video", "start"]);
+    expect(design.landscape[0]).toMatchObject({ speed: 60, reverse: true });
+    expect(design.landscape[1].video).toBeUndefined();
+    expect(design).toMatchObject({ tapAnywhere: true, coverDim: 80 });
+  });
+
+  it("warns when words land on each other, like a promo on top of running text", () => {
+    const blocks = templateDesign("idle").landscape.concat({ id: "marquee-1", type: "marquee", x: 0, y: 85, w: 100, h: 12, z: 3 });
+    expect(designWarnings(blocks, 1280, 800).map((w) => w.message).join(" ")).toContain("Promo dan teks berjalan saling menimpa");
   });
 });
