@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { buildPrintJobs } from "@/lib/printLayout";
 import { composePrintSheet } from "@/lib/printSheet";
+import { beginPrintRun, closePrintRun, failPrintRun, markJobSent, printRunState } from "@/lib/printGuard";
 import { useLocation } from "wouter";
 import { motion, AnimatePresence } from "framer-motion";
 import QRCode from "qrcode";
@@ -136,6 +137,8 @@ export default function Hasil() {
   const [printStage, setPrintStage] = useState<"idle" | "preparing" | "sending" | "printing" | "done" | "error">("idle");
   const [printError, setPrintError] = useState<string | null>(null);
   const autoPrintTriggeredRef = useRef(false);
+  // What the last press printed, so "Coba lagi" repeats that one and nothing else.
+  const lastPrintRef = useRef<{ key: string; copies?: number } | null>(null);
   const [keyboardField, setKeyboardField] = useState<"whatsapp" | "email" | null>(null);
   const keyboardRef = useRef<HTMLDivElement>(null);
   useKeyboardAvoid(keyboardField !== null, keyboardRef, keyboardField);
@@ -430,10 +433,20 @@ export default function Hasil() {
   };
 
   // The booth's normal copy count plus any extra prints the customer already paid for on the package screen.
-  // `onlyCopies` is set for a purchase made on this screen (extra sheets of the main size); otherwise the session's own jobs run:
+  // `extra` is set for a purchase made on this screen (extra sheets of the main size); otherwise the session's own jobs run:
   // a bundle package prints every item on its own paper size, a legacy package prints the PC's normal copy count.
-  const printNow = async (onlyCopies?: number) => {
-    if (!stripDataUrl || printing) return;
+  // Each of those prints ONCE (see lib/printGuard.ts): pressing again does nothing.
+  const mainPrintKey = `${sessionId}:main`;
+  const printNow = async (extra?: { key: string; copies: number }) => {
+    if (!stripDataUrl) return;
+    const printKey = extra?.key ?? mainPrintKey;
+    const onlyCopies = extra?.copies;
+    // Only the desktop app prints silently, so only there is there anything to count.
+    const guarded = Boolean(window.studiodo?.printImage);
+    const firstJob = guarded ? beginPrintRun(printKey) : 0;
+    if (firstJob === null) return;
+    lastPrintRef.current = { key: printKey, copies: onlyCopies };
+    let accepted = false;
     setPrinting(true);
     setPrintStatus("idle");
     setPrintError(null);
@@ -455,12 +468,15 @@ export default function Hasil() {
         const jobs = framePaper ? baseJobs.map((job) => ({ ...job, pageSize: framePaper })) : baseJobs;
         const copies = jobs.reduce((sum, job) => sum + job.copies, 0);
         let result: { ok: boolean; error?: string } = { ok: true };
-        for (const job of jobs) {
+        for (const job of jobs.slice(firstJob)) {
           result = await window.studiodo.printImage({ dataUrl: printJob.dataUrl, printerName: config.printerName, ...job, orientation: printJob.orientation });
           if (!result.ok) break;
+          markJobSent(printKey);
         }
 
         if (result.ok) {
+          accepted = true;
+          closePrintRun(printKey);
           // The printer has the job; keep the animation up until the physical print leaves the Windows queue.
           let finished: { ok: boolean; error?: string } = { ok: true };
           if (window.studiodo.waitPrintDone) {
@@ -477,6 +493,7 @@ export default function Hasil() {
           setPrintStage("done");
           window.setTimeout(() => setPrintStage((stage) => (stage === "done" ? "idle" : stage)), 3500);
         } else {
+          failPrintRun(printKey);
           setPrintStatus("error");
           setPrintError(result.error ?? "Print gagal");
           setPrintStage("error");
@@ -487,6 +504,8 @@ export default function Hasil() {
         window.setTimeout(() => window.print(), 200);
       }
     } catch (error) {
+      // After the printer took the job, a failure only means its progress could not be followed.
+      if (!accepted) failPrintRun(printKey);
       setPrintStatus("error");
       setPrintError(error instanceof Error ? error.message : "Print gagal");
       setPrintStage("error");
@@ -494,6 +513,15 @@ export default function Hasil() {
       setPrinting(false);
     }
   };
+
+  const mainPrint = printRunState(mainPrintKey);
+  const printLabel = mainPrint === "sending" || printing ? "Mencetak…" : mainPrint === "sent" ? "Sudah dicetak" : mainPrint === "blocked" ? "Panggil petugas" : "Cetak foto";
+  const printLocked = printing || !stripDataUrl || mainPrint !== "ready";
+  const retryPrint = () => {
+    const last = lastPrintRef.current;
+    void printNow(last?.copies === undefined ? undefined : { key: last.key, copies: last.copies });
+  };
+  const failedRun = lastPrintRef.current ? printRunState(lastPrintRef.current.key) : "ready";
 
   const buyAdditionalPrint = async () => {
     if (!sessionId || !additionalPrintConfig || additionalPayment !== "idle") return;
@@ -505,13 +533,16 @@ export default function Hasil() {
       if (!result) throw new Error("Gagal memulai cetak tambahan");
       setAdditionalQr(result.qrString);
       setAdditionalPayment("waiting");
+      const purchase = { key: `${sessionId}:extra:${Date.now()}`, copies: additionalQuantity };
+      let paid = false;
       additionalPollRef.current = setInterval(async () => {
         try {
           const status = await api.getPaymentStatus(sessionId);
-          if (status.status === "success" && status.additionalPrintsPending === 0) {
+          if (!paid && status.status === "success" && status.additionalPrintsPending === 0) {
+            paid = true;
             if (additionalPollRef.current) clearInterval(additionalPollRef.current);
             setAdditionalPayment("printing");
-            await printNow(additionalQuantity);
+            await printNow(purchase);
             setAdditionalPayment("done");
           }
         } catch (error) {
@@ -539,7 +570,7 @@ export default function Hasil() {
       const result = await api.redeemAdditionalPrintVoucher(sessionId, additionalVoucherCode.trim(), additionalQuantity);
       if (!result?.valid) throw new Error("Voucher tidak valid");
       setAdditionalPayment("printing");
-      await printNow(additionalQuantity);
+      await printNow({ key: `${sessionId}:extra:${Date.now()}`, copies: additionalQuantity });
       setAdditionalPayment("done");
     } catch (error) {
       setAdditionalPayment("error");
@@ -826,6 +857,9 @@ export default function Hasil() {
                 <p className="mt-1.5 text-sm text-fg/55">
                   {printStage === "preparing" ? "Foto sedang disusun ke kertas 4R. Layar bisa terasa berat sebentar." : printStage === "sending" ? "Hampir selesai, jangan matikan printer." : printStage === "printing" ? "Kertas sedang keluar dari printer, mohon tunggu sampai selesai." : printStage === "done" ? "Ambil hasil cetakmu di printer ya." : (printError ?? "Terjadi kesalahan saat mencetak.")}
                 </p>
+                {printStage === "error" && failedRun !== "ready" && (
+                  <p className="mt-2 text-sm font-semibold">{failedRun === "sent" ? "Cetakan sudah dikirim ke printer dan akan keluar setelah printer beres. Panggil petugas." : "Panggil petugas untuk memeriksa printer."}</p>
+                )}
               </div>
               {(printStage === "preparing" || printStage === "sending") && (
                 <div className="h-1.5 w-full overflow-hidden rounded-full bg-fg/10"><div className={`h-full rounded-full bg-accent transition-all duration-700 ${printStage === "preparing" ? "w-1/2" : "w-5/6"}`} /></div>
@@ -836,7 +870,7 @@ export default function Hasil() {
               {printStage === "error" && (
                 <div className="flex w-full gap-2">
                   <button type="button" onClick={() => setPrintStage("idle")} className="flex-1 rounded-xl border border-fg/15 px-4 py-3 text-sm font-semibold">Tutup</button>
-                  <button type="button" onClick={() => printNow()} className="flex-1 rounded-xl bg-accent px-4 py-3 text-sm font-semibold text-on-accent">Coba lagi</button>
+                  {failedRun === "ready" && <button type="button" onClick={retryPrint} className="flex-1 rounded-xl bg-accent px-4 py-3 text-sm font-semibold text-on-accent">Coba lagi</button>}
                 </div>
               )}
             </motion.div>
@@ -881,7 +915,7 @@ export default function Hasil() {
             secondsLeft={autoResetSeconds}
             actions={{
               finish: { text: "Mulai Sesi Baru", onClick: finish },
-              print: config.autoPrintEnabled ? null : { text: printing ? "Mencetak…" : "Cetak foto", onClick: () => void printNow(), disabled: printing || !stripDataUrl },
+              print: config.autoPrintEnabled ? null : { text: printLabel, onClick: () => void printNow(), disabled: printLocked },
               send: { text: customerSaved ? "Tersimpan" : "Kirim hasil", onClick: () => setPanel("customer") },
               extra: additionalPrintConfig?.enabled ? { text: "Tambah cetak", onClick: () => setPanel("extra") } : null,
             }}
@@ -981,9 +1015,9 @@ export default function Hasil() {
 
           {/* Main actions. Print is shown only when auto-print is off (with auto-print the strip already prints itself). */}
           {!config.autoPrintEnabled && (
-            <button type="button" onClick={() => printNow()} disabled={printing || !stripDataUrl} className="k-btn k-btn-primary !min-h-[64px] !w-full !gap-3 !px-8 !py-4 !text-[22px] whitespace-nowrap">
+            <button type="button" onClick={() => printNow()} disabled={printLocked} className="k-btn k-btn-primary !min-h-[64px] !w-full !gap-3 !px-8 !py-4 !text-[22px] whitespace-nowrap">
               <IconPrinter className="h-7 w-7" />
-              {printing ? "Mencetak…" : "Cetak foto"}
+              {printLabel}
             </button>
           )}
           <div className={`grid gap-3 ${additionalPrintConfig?.enabled ? "grid-cols-2" : "grid-cols-1"}`}>
