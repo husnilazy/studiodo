@@ -428,7 +428,7 @@ export const api = {
   updateStorageConfig: (body: Record<string, unknown>) => request<{ ok: boolean }>("/config/storage", { method: "PATCH", body: JSON.stringify(body) }),
   getTenantConfig: () => request<Record<string, unknown>>("/config/tenant"),
   saveKioskConfig: (config: Record<string, unknown>) =>
-    request<{ ok: boolean; images: Record<string, string | null> }>("/config/kiosk-config", { method: "PATCH", body: JSON.stringify({ config }) }),
+    request<{ ok: boolean; images: Record<string, unknown> }>("/config/kiosk-config", { method: "PATCH", body: JSON.stringify({ config }) }),
   getPlanFeatures: () => request<{
     planSlug: string | null;
     planName: string | null;

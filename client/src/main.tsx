@@ -6,9 +6,11 @@ import "./lib/fontPairings";
 import { api, hydrateAdminSession } from "./lib/api";
 import { initDeviceIdentity, isKioskPaired } from "./lib/apiConfig";
 import { installKioskPreview, IS_KIOSK_PREVIEW } from "./lib/previewMode";
+import { installTabletMode } from "./lib/tabletMode";
 
 // Opened inside the admin's live-preview frame (?kioskPreview=1): sample data in, nothing real out.
 installKioskPreview();
+installTabletMode();
 
 const serialize = (value: unknown) => {
   if (value instanceof Error) return value.stack || value.message;

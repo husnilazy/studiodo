@@ -11,6 +11,7 @@ import { inputClass } from "@/lib/adminUi";
 import { pushToast } from "@/lib/toastStore";
 import { Icon } from "@/components/kiosk/Icons";
 import KioskPreviewFrame from "@/components/KioskPreviewFrame";
+import BrandThemePanel from "@/components/BrandThemePanel";
 import type { PreviewStage } from "@/lib/previewMode";
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -19,9 +20,10 @@ import type { PreviewStage } from "@/lib/previewMode";
 // saved to the server automatically (boothConfigStore). Only settings that actually change the kiosk are offered here.
 // ---------------------------------------------------------------------------------------------------------------------
 
-type TabId = "style" | "identity" | "start" | "colors" | "buttons" | "texts";
+type TabId = "style" | "theme" | "identity" | "start" | "colors" | "buttons" | "texts";
 const TABS: { id: TabId; label: string; icon: string; stage: PreviewStage; hint: string }[] = [
   { id: "style", label: "Gaya kiosk", icon: "layers", stage: "idle", hint: "Tema & tata letak dari layar awal sampai hasil" },
+  { id: "theme", label: "Tema bebas", icon: "palette", stage: "packages", hint: "Warna & bentuk tombol, kartu, font sendiri, latar tiap layar" },
   { id: "identity", label: "Identitas", icon: "sparkles", stage: "idle", hint: "Logo dan nama brand" },
   { id: "start", label: "Layar awal", icon: "home", stage: "idle", hint: "Tampilan saat kiosk menunggu" },
   { id: "colors", label: "Warna & font", icon: "palette", stage: "packages", hint: "Tema, warna aksen, huruf" },
@@ -245,6 +247,8 @@ export default function AdminPlaceholder() {
   const [showAllColors, setShowAllColors] = useState(false);
   const set = <K extends keyof BoothConfig>(key: K, value: BoothConfig[K]) => update({ [key]: value } as Partial<BoothConfig>);
   const activeTab = TABS.find((item) => item.id === tab)!;
+  // The theme tab can point the preview at the screen being edited; leaving the tab goes back to each tab's own screen.
+  const [themeStage, setThemeStage] = useState<PreviewStage>("packages");
 
   const confirmReset = () => {
     if (window.confirm("Kembalikan SEMUA tampilan kiosk (logo, warna, teks, tombol, kamera & printer) ke bawaan?")) {
@@ -266,6 +270,9 @@ export default function AdminPlaceholder() {
             {isViewOnlyAdmin() ? "Mode lihat saja — perubahan tidak disimpan" : saving ? "Menyimpan…" : failed ? "Gagal menyimpan ke server — coba lagi" : "Semua perubahan tersimpan & langsung dipakai semua kiosk"}
           </span>
           <div className="flex flex-wrap items-center gap-2">
+            <Link href="/admin/ui-builder" className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-3.5 py-2 text-sm font-semibold text-white shadow-md shadow-accent/25 transition hover:brightness-110">
+              <Icon name="camera" className="h-4 w-4" /> UI Builder Sesi foto
+            </Link>
             <Link href="/admin/screen-builder/idle" className="inline-flex items-center gap-1.5 rounded-xl border border-fg/10 px-3.5 py-2 text-sm font-medium text-fg/70 transition hover:border-accent hover:text-fg">
               <Icon name="layers" className="h-4 w-4" /> Atur posisi elemen
             </Link>
@@ -350,6 +357,7 @@ export default function AdminPlaceholder() {
                     })}
                   </div>
                 </Card>
+                {config.captureDesign?.enabled && <p role="status" className="rounded-2xl bg-amber-500/10 px-4 py-3 text-sm font-medium text-amber-600">Sesi foto sedang memakai layout dari UI Builder, jadi pilihan “Tata letak sesi foto” di bawah tidak berlaku. Nonaktifkan di UI Builder untuk kembali.</p>}
                 <Card title="Tata letak sesi foto" description="Layar kamera. “Layar penuh” membuat live view memenuhi layar dan semua tombol, galeri jepretan, serta filter melayang transparan di atasnya.">
                   <div className="grid grid-cols-3 gap-2.5">
                     {(["auto", "panels", "fullscreen"] as CaptureLayoutId[]).map((value) => {
@@ -367,6 +375,8 @@ export default function AdminPlaceholder() {
                 <p className="rounded-2xl bg-fg/[0.04] px-4 py-3 text-xs leading-relaxed text-fg/55">Warna, huruf, bentuk tombol, teks, dan posisi elemen tetap bisa diatur satu per satu di tab lain setelah memilih gaya. Gaya hanya titik awal.</p>
               </>
             )}
+
+            {tab === "theme" && <BrandThemePanel onPreview={setThemeStage} />}
 
             {tab === "identity" && (
               <>
@@ -558,7 +568,7 @@ export default function AdminPlaceholder() {
         </AnimatePresence>
       </div>
 
-      <div className="min-h-0 lg:overflow-y-auto lg:overscroll-contain lg:pb-3"><KioskPreviewFrame focusStage={activeTab.stage} stickyTop={0} /></div>
+      <div className="min-h-0 lg:overflow-y-auto lg:overscroll-contain lg:pb-3"><KioskPreviewFrame focusStage={tab === "theme" ? themeStage : activeTab.stage} stickyTop={0} /></div>
     </div>
   );
 }

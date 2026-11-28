@@ -24,6 +24,8 @@ import { createPresignedUpload, saveUploadedFile } from "../storage.js";
 import { resolveFrameUrl } from "../lib/frameUrl.js";
 import multer from "multer";
 import { transcodeToMp4 } from "../lib/ffmpeg.js";
+import { sanitizeBrandTheme, sanitizeCustomFonts, sanitizeScreenBackgrounds } from "../lib/kioskTheme.js";
+import { sanitizeCaptureDesign } from "../lib/captureDesign.js";
 
 export const configRouter = Router();
 
@@ -243,13 +245,57 @@ configRouter.patch("/kiosk-config", requireAdminAuth, async (req, res) => {
     }
   }
 
-  const images: Record<string, string | null> = {};
+  // Brand theme (button paints, shapes, cards, fonts) and per-screen backgrounds: see lib/kioskTheme.ts.
+  if (body.brandTheme !== undefined) clean.brandTheme = sanitizeBrandTheme(body.brandTheme);
+  if (body.customFonts !== undefined) {
+    const fonts = sanitizeCustomFonts(body.customFonts);
+    if (!fonts.ok) return res.status(400).json({ error: fonts.error });
+    clean.customFonts = fonts.fonts;
+  }
+
+  const images: Record<string, unknown> = {};
   try {
+    if (body.screenBackgrounds !== undefined) {
+      const backgrounds = sanitizeScreenBackgrounds(body.screenBackgrounds);
+      let uploaded = false;
+      for (const background of Object.values(backgrounds)) {
+        if (!background?.url?.startsWith("data:")) continue;
+        const stored = await storeImage(tenantId, background.url);
+        if (!stored) throw new Error("Gambar latar tidak dapat disimpan");
+        background.url = resolveFrameUrl(stored);
+        uploaded = true;
+      }
+      clean.screenBackgrounds = backgrounds;
+      // Hand the stored URLs back so the dashboard drops its big inline pictures.
+      if (uploaded) images.screenBackgrounds = backgrounds;
+    }
+
+    // The free photo session layout (lib/captureDesign.ts). Its pictures go to file storage like every other image.
+    if (body.captureDesign !== undefined) {
+      const design = sanitizeCaptureDesign(body.captureDesign);
+      const storedByData = new Map<string, string>(); // the same picture is often used in both orientations
+      let uploaded = false;
+      for (const block of design ? [...design.landscape, ...design.portrait] : []) {
+        if (!block.image?.startsWith("data:")) continue;
+        let url = storedByData.get(block.image);
+        if (!url) {
+          const stored = await storeImage(tenantId, block.image);
+          if (!stored) throw new Error("Gambar desain tidak dapat disimpan");
+          url = resolveFrameUrl(stored);
+          storedByData.set(block.image, url);
+        }
+        block.image = url;
+        uploaded = true;
+      }
+      clean.captureDesign = design;
+      if (uploaded) images.captureDesign = design;
+    }
     for (const key of KIOSK_CONFIG_IMAGES) {
       if (body[key] === undefined) continue;
       const stored = await storeImage(tenantId, body[key]);
-      images[key] = stored ? resolveFrameUrl(stored) : null;
-      clean[key] = images[key];
+      const url = stored ? resolveFrameUrl(stored) : null;
+      images[key] = url;
+      clean[key] = url;
     }
   } catch (error) {
     return res.status(400).json({ error: error instanceof Error ? error.message : "Gambar tidak dapat disimpan" });
@@ -263,7 +309,7 @@ configRouter.patch("/kiosk-config", requireAdminAuth, async (req, res) => {
   if (typeof clean.brandName === "string" && clean.brandName.trim()) columns.brandName = clean.brandName.trim().slice(0, 80);
   if (typeof clean.tagline === "string") columns.tagline = clean.tagline.slice(0, 160);
   if (typeof clean.accentColor === "string") columns.accentColor = clean.accentColor;
-  if ("logoUrl" in images) columns.logoUrl = images.logoUrl;
+  if ("logoUrl" in images) columns.logoUrl = images.logoUrl as string | null;
   // Social/contact lines are read by the customer's result page from these columns, so a save from the design screen
   // has to land here too (empty string = cleared).
   const mirror = (key: "contactWhatsapp" | "socialInstagram" | "socialTiktok" | "socialFacebook" | "socialYoutube" | "websiteUrl" | "address" | "hashtag") => {

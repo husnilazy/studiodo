@@ -19,6 +19,7 @@ import KioskPairing from "@/pages/KioskPairing";
 import PhoneEntry from "@/pages/PhoneEntry";
 import SuperadminDashboard from "@/pages/SuperadminDashboard";
 import ScreenBuilder from "@/pages/ScreenBuilder";
+import CaptureDesigner from "@/pages/CaptureDesigner";
 import BuilderFrame from "@/pages/BuilderFrame";
 import { AnimatePresence, motion } from "framer-motion";
 import { useEffect, useRef, useState } from "react";
@@ -139,6 +140,7 @@ function AnimatedRoutes() {
           <Route path="/admin/customers">{() => { window.location.hash = "#/admin"; return null; }}</Route>
           <Route path="/admin/frames">{() => <AdminAuthGate><FrameManagement /></AdminAuthGate>}</Route>
           <Route path="/admin/customizer">{() => { window.location.hash = "#/admin"; return null; }}</Route>
+          <Route path="/admin/ui-builder">{() => <AdminAuthGate><CaptureDesigner /></AdminAuthGate>}</Route>
           <Route path="/admin/screen-builder/:screenKey">{(params) => <AdminAuthGate><ScreenBuilder screenKey={params.screenKey} /></AdminAuthGate>}</Route>
           <Route path="/__builder/:screenKey">{(params) => (IS_KIOSK_PREVIEW ? <BuilderFrame screenKey={params.screenKey} /> : null)}</Route>
           <Route path="/superadmin" component={SuperadminDashboard} />

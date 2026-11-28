@@ -385,7 +385,8 @@ export default function PilihPaket() {
           </>
         )}
         {!eventActive && !singlePackage && packageLayout === "grid" && (
-          <div className="grid w-full max-w-[1500px] items-stretch gap-6" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 17rem), 1fr))" }}>
+          // Tablet tegak muat 2 kolom: kartu ganjil yang tersisa ditaruh di tengah (mulai 700px, di bawah itu cuma 1 kolom).
+          <div className="grid w-full max-w-[1500px] items-stretch gap-6 tablet:portrait:min-[700px]:[&>*:last-child:nth-child(odd)]:col-span-2 tablet:portrait:min-[700px]:[&>*:last-child:nth-child(odd)]:max-w-[calc(50%-0.75rem)]" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 17rem), 1fr))" }}>
             {packages.map((pkg, i) => (
               <div key={pkg.id} className="pkg-slot mx-auto w-full max-w-[34rem]">
                 <PackageCard pkg={pkg} index={i} onChoose={requestChoose} />

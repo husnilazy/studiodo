@@ -378,7 +378,8 @@ export default function PilihFrame() {
         )}
 
         {/* Action bar: always visible, so "what do I press now?" is never a question */}
-        {!wide && <div className="glass-panel shrink-0 rounded-none border-x-0 border-b-0 px-6 py-4 md:px-10">
+        {/* Wide screens keep their buttons in the preview panel, which is not there when loading failed: show the bar then. */}
+        {(!wide || (!loading && loadError)) && <div className="glass-panel shrink-0rounded-none border-x-0 border-b-0 px-6 py-4 md:px-10">
           <div className="mx-auto flex max-w-[1400px] flex-wrap items-center justify-between gap-3">
             {!paymentDone && <BackButton onClick={() => navigate(getPreviousRoute("frame", kioskFlow))} />}
             <p className="hidden min-w-0 flex-1 truncate text-center text-sm text-muted xl:block">

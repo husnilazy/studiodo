@@ -22,6 +22,9 @@ export const IS_KIOSK_PREVIEW = (() => {
   }
 })();
 
+/** The preview frame is the UI Builder's canvas: nothing may start by itself while the admin is arranging the screen. */
+export const IS_DESIGNER_PREVIEW = IS_KIOSK_PREVIEW && new URLSearchParams(window.location.search).has("designer");
+
 export type PreviewStage = "idle" | "packages" | "orientation" | "payment" | "frame" | "capture" | "preview" | "result";
 
 export const PREVIEW_MESSAGE = "studiodo-kiosk-preview-goto";
@@ -70,18 +73,8 @@ const MOCK_RESPONSE = {
   stripUrl: "",
 };
 
-function samplePhoto(index: number) {
-  const palettes = [["#fbc2eb", "#a6c1ee"], ["#fddb92", "#d1fdff"], ["#a1c4fd", "#c2e9fb"], ["#ffecd2", "#fcb69f"], ["#d4fc79", "#96e6a1"], ["#e0c3fc", "#8ec5fc"]];
-  const [from, to] = palettes[index % palettes.length];
-  const canvas = document.createElement("canvas");
-  canvas.width = 600;
-  canvas.height = 800;
-  const ctx = canvas.getContext("2d")!;
-  const gradient = ctx.createLinearGradient(0, 0, 600, 800);
-  gradient.addColorStop(0, from);
-  gradient.addColorStop(1, to);
-  ctx.fillStyle = gradient;
-  ctx.fillRect(0, 0, 600, 800);
+/** Draws one sample person inside a 600×800 box. */
+function drawAvatar(ctx: CanvasRenderingContext2D, index: number) {
   // a flat vector avatar (hair, face, shoulders) instead of a grey silhouette, so the sample strips look like real portraits
   const skins = ["#f2c7a5", "#d9a077", "#8d5a3b", "#f6d2b8", "#c68a5e", "#e8b48f"];
   const hairs = ["#2b1d16", "#5a3a22", "#1c1c28", "#a9552a", "#3b2a4a", "#161616"];
@@ -125,6 +118,55 @@ function samplePhoto(index: number) {
   ctx.arc(238, 442, 17, 0, Math.PI * 2);
   ctx.arc(362, 442, 17, 0, Math.PI * 2);
   ctx.fill();
+}
+
+/** A stand-in 3:2 live view (the DSLR's shape) for places without a usable camera, e.g. the tablet preview. */
+function sampleCameraStream() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 1056;
+  canvas.height = 704;
+  const ctx = canvas.getContext("2d")!;
+  const draw = () => {
+    const sway = Math.sin(Date.now() / 700) * 6;
+    const wall = ctx.createLinearGradient(0, 0, 1056, 704);
+    wall.addColorStop(0, "#8d86c9");
+    wall.addColorStop(1, "#e3a9b4");
+    ctx.fillStyle = wall;
+    ctx.fillRect(0, 0, 1056, 704);
+    [{ index: 1, x: 170, y: 90 }, { index: 0, x: 470, y: 60 }].forEach((person, i) => {
+      ctx.save();
+      ctx.translate(person.x + (i ? -sway : sway), person.y);
+      ctx.scale(0.8, 0.8);
+      drawAvatar(ctx, person.index);
+      ctx.restore();
+    });
+    ctx.fillStyle = "rgba(0,0,0,0.45)";
+    ctx.font = "600 24px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("Contoh live view (3:2)", 528, 40);
+  };
+  draw();
+  const stream = canvas.captureStream(15);
+  const timer = window.setInterval(() => {
+    if (stream.getTracks().every((track) => track.readyState === "ended")) window.clearInterval(timer);
+    else draw();
+  }, 66);
+  return stream;
+}
+
+function samplePhoto(index: number) {
+  const palettes = [["#fbc2eb", "#a6c1ee"], ["#fddb92", "#d1fdff"], ["#a1c4fd", "#c2e9fb"], ["#ffecd2", "#fcb69f"], ["#d4fc79", "#96e6a1"], ["#e0c3fc", "#8ec5fc"]];
+  const [from, to] = palettes[index % palettes.length];
+  const canvas = document.createElement("canvas");
+  canvas.width = 600;
+  canvas.height = 800;
+  const ctx = canvas.getContext("2d")!;
+  const gradient = ctx.createLinearGradient(0, 0, 600, 800);
+  gradient.addColorStop(0, from);
+  gradient.addColorStop(1, to);
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, 600, 800);
+  drawAvatar(ctx, index);
   ctx.fillStyle = "rgba(0,0,0,0.35)";
   ctx.font = "600 44px sans-serif";
   ctx.textAlign = "center";
@@ -205,6 +247,10 @@ export function installKioskPreview() {
     return realFetch(input, init);
   };
   window.print = () => undefined;
+
+  if (new URLSearchParams(window.location.search).has("sampleCamera") && navigator.mediaDevices) {
+    navigator.mediaDevices.getUserMedia = async () => sampleCameraStream();
+  }
 
   window.addEventListener("message", (event) => {
     const data = event.data as { type?: string; stage?: PreviewStage; config?: Partial<BoothConfig> } | null;
