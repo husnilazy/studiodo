@@ -873,6 +873,7 @@ export default function AdminDashboard() {
           <div>
             <p className="mb-1.5 px-3 text-[10px] font-semibold uppercase tracking-[.16em] text-fg/35">Konten</p>
             <Link href="/admin/frames" className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-fg/60 transition hover:bg-fg/[0.06] hover:text-fg"><Icon name="frame" className="h-[18px] w-[18px] shrink-0" />Kelola Frame</Link>
+            <Link href="/admin/custom-frames" className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-fg/60 transition hover:bg-fg/[0.06] hover:text-fg"><Icon name="ticket" className="h-[18px] w-[18px] shrink-0" />Frame Pelanggan</Link>
           </div>
         </nav>
         <div className="mt-auto space-y-2 pt-6">

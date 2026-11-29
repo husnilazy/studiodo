@@ -14,6 +14,7 @@ import AdminPlaceholder from "@/pages/AdminPlaceholder";
 import ShareGallery from "@/pages/ShareGallery";
 import AdminDashboard from "@/pages/AdminDashboard";
 import FrameManagement from "@/pages/FrameManagement";
+import CustomFrames from "@/pages/CustomFrames";
 import AdminAuthGate from "@/components/AdminAuthGate";
 import KioskPairing from "@/pages/KioskPairing";
 import PhoneEntry from "@/pages/PhoneEntry";
@@ -140,6 +141,7 @@ function AnimatedRoutes() {
           <Route path="/admin">{() => <AdminAuthGate><AdminDashboard /></AdminAuthGate>}</Route>
           <Route path="/admin/customers">{() => { window.location.hash = "#/admin"; return null; }}</Route>
           <Route path="/admin/frames">{() => <AdminAuthGate><FrameManagement /></AdminAuthGate>}</Route>
+          <Route path="/admin/custom-frames">{() => <AdminAuthGate><CustomFrames /></AdminAuthGate>}</Route>
           <Route path="/admin/customizer">{() => { window.location.hash = "#/admin"; return null; }}</Route>
           <Route path="/admin/ui-builder/:screen?">{(params) => { const screen: DesignScreen = params.screen && Object.prototype.hasOwnProperty.call(SCREEN_SPECS, params.screen) ? (params.screen as DesignScreen) : "idle"; return <AdminAuthGate><ScreenDesigner key={screen} screen={screen} /></AdminAuthGate>; }}</Route>
           <Route path="/admin/screen-builder/:screenKey">{(params) => <AdminAuthGate><ScreenBuilder screenKey={params.screenKey} /></AdminAuthGate>}</Route>

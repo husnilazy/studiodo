@@ -230,7 +230,7 @@ const CACHEABLE_READS = /^\/(packages|frames|kiosk-keys|vouchers|withdrawals)(\/
 const readCache = new Map<string, { at: number; value: unknown }>();
 const readInFlight = new Map<string, Promise<unknown>>();
 
-async function request<T>(path: string, options?: RequestInit): Promise<T | undefined> {
+export async function request<T>(path: string, options?: RequestInit): Promise<T | undefined> {
   const method = (options?.method ?? "GET").toUpperCase();
   if (method !== "GET") {
     readCache.clear();

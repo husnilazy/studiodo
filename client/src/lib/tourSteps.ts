@@ -45,6 +45,7 @@ export const TOUR_STEPS: TourStep[] = [
   { id: "reprint-preview", since: "0.1.41", section: "media", title: "Pratinjau sebelum cetak ulang", body: "Tombol cetak di Database Foto & Video kini membuka pratinjau berkas yang akan dikirim ke printer. Cek kertas dan orientasinya, lalu pilih Print 1×, 2×, atau jumlah sendiri. Cetak ulang memakai setelan printer booth, sama seperti cetak saat sesi." },
   { id: "ui-builder", since: "0.1.42", section: "control", title: "UI Builder & Tema bebas", body: "Tombol “UI Builder” di Kustomisasi Kiosk membuka perancang layar: atur sendiri letak tombol, teks, gambar, dan video di layar-layar kiosk. Tab “Tema bebas” mengatur warna, bentuk tombol, font, dan latar. Tanpa diubah, tampilan kiosk tetap seperti sebelumnya." },
   { id: "printer-connection", since: "0.1.42", section: "kiosk", kioskSubtab: "printer", title: "Cek sambungan printer & cetak sekali", body: "Pengaturan printer kini menunjukkan printer tersambung lewat kabel USB atau Wi-Fi / jaringan, beserta statusnya. Di layar hasil, satu sesi hanya dicetak sekali walau tombolnya ditekan berkali-kali. Perlu cetak lagi? Pakai Database Foto & Video." },
+  { id: "custom-frames", since: "0.1.43", section: "monitor", title: "Frame Pelanggan", body: "Pelanggan ingin pakai desain sendiri? Unggah di menu “Frame Pelanggan”, lalu setelah dibayar tekan “Jual & buat voucher”. Sesi dengan kode itu langsung memakai frame mereka, dan frame itu tidak muncul untuk pelanggan lain." },
 ];
 
 const seenKey = (tenantId: string) => `studiodo-tour-seen:${tenantId || "-"}`;
