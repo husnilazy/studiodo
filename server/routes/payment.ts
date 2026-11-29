@@ -330,7 +330,9 @@ paymentRouter.post("/additional-print", requireKioskAuth, requireActiveSubscript
   if (!session) return res.status(404).json({ error: "Sesi tidak ditemukan" });
   if (session.paymentStatus !== "success") return res.status(400).json({ error: "Sesi belum lunas" });
   const amount = quantity * config.price;
-  await db.update(sessions).set({ additionalPrintsPending: quantity, paymentPurpose: "additional_print", paymentStatus: "pending" }).where(and(eq(sessions.id, sessionId), eq(sessions.tenantId, tenantId)));
+  // The previous invoice (already paid) must not stay "current": until this charge has its own invoice there is nothing to check.
+  // Older invoices stay in paymentInvoices.
+  await db.update(sessions).set({ additionalPrintsPending: quantity, paymentPurpose: "additional_print", paymentStatus: "pending", xenditInvoiceId: null }).where(and(eq(sessions.id, sessionId), eq(sessions.tenantId, tenantId)));
   const doku = await getDokuConfig(tenantId);
   if (doku) {
     try {
@@ -440,6 +442,9 @@ paymentRouter.post("/additional-print/voucher", requireKioskAuth, limitVoucherGu
 
 const lastDokuCheck = new Map<string, number>();
 
+/** DOKU invoice numbers say which charge they belong to; a direct-QRIS reference is stored as "<invoice>|<DOKU reference>". */
+const isAdditionalInvoice = (ref: string) => ref.split("|")[0].includes("-additional-");
+
 // GET /api/payment/status/:sessionId — polled by kiosk while waiting for payment
 paymentRouter.get("/status/:sessionId", requireKioskAuth, async (req, res) => {
   const [session] = await db
@@ -454,8 +459,16 @@ paymentRouter.get("/status/:sessionId", requireKioskAuth, async (req, res) => {
     const due = ref?.invoice && Date.now() - (lastDokuCheck.get(sid) ?? 0) > 4000; // DOKU is asked at most every 4s per session
     if (due) lastDokuCheck.set(sid, Date.now());
     const doku = due ? await getDokuConfig(req.tenantId!) : null;
-    // The current invoice first, then the older ones (a customer may have paid the QR from before "Buat QRIS baru"). Capped at 3 to bound DOKU calls.
-    const refs = [ref?.invoice, ...[...(ref?.history ?? [])].reverse()].filter((v, i, all): v is string => Boolean(v) && all.indexOf(v) === i).slice(0, 3);
+    // Waiting for an extra print: only its OWN invoice counts (there is exactly one per charge). Any older invoice of this session is
+    // one that was already paid, and accepting it would hand out the extra prints for free.
+    // Waiting for the session itself: the current invoice first, then the older ones (a customer may have paid the QR from before
+    // "Buat QRIS baru"), never an extra-print invoice. Capped at 3 to bound DOKU calls.
+    const wantsAdditional = session.additionalPrintsPending > 0;
+    const candidates = wantsAdditional ? [ref?.invoice] : [ref?.invoice, ...[...(ref?.history ?? [])].reverse()];
+    const refs = candidates
+      .filter((v, i, all): v is string => Boolean(v) && all.indexOf(v) === i)
+      .filter((v) => isAdditionalInvoice(v) === wantsAdditional)
+      .slice(0, 3);
     let paid = false;
     if (doku) {
       for (const invoiceRef of refs) {
@@ -582,7 +595,14 @@ paymentRouter.post("/webhook/doku/:tenantId", async (req, res) => {
   const invoice = String(event?.order?.invoice_number ?? "");
   const sessionId = invoice.split(/-(?:additional|q)-/)[0];
   if (sessionId && status === "SUCCESS") {
-    await settlePayment(tenantId, sessionId, Number(event?.order?.amount ?? NaN), "doku", "doku-webhook", invoice.includes("-additional-"));
+    const additional = isAdditionalInvoice(invoice);
+    // A re-delivered notification of an earlier extra print must not pay the one being waited for now.
+    const [current] = additional ? await db.select({ invoice: sessions.xenditInvoiceId }).from(sessions).where(and(eq(sessions.id, sessionId), eq(sessions.tenantId, tenantId))) : [];
+    if (additional && current?.invoice?.split("|")[0] !== invoice) {
+      console.warn(`[doku-webhook] Notifikasi invoice cetak tambahan lama (${invoice}) untuk sesi ${sessionId}, diabaikan.`);
+    } else {
+      await settlePayment(tenantId, sessionId, Number(event?.order?.amount ?? NaN), "doku", "doku-webhook", additional);
+    }
   }
   res.status(200).json({ ok: true });
 });
