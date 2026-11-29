@@ -1,7 +1,7 @@
 import { Router } from "express";
 import crypto from "node:crypto";
 import { db } from "../db/client.js";
-import { tenantSettings, tenants, sessions, templates, vouchers, voucherRedemptions } from "../db/schema.js";
+import { tenantSettings, tenants, sessions, templates, vouchers, voucherRedemptions, paymentRecords, walletLedger } from "../db/schema.js";
 import { resolveFrameUrl } from "../lib/frameUrl.js";
 import { and, eq, ne, sql } from "drizzle-orm";
 import { requireKioskAuth } from "../middleware/kioskAuth.js";
@@ -13,6 +13,9 @@ import { decryptSecret, readStoredSecret } from "../lib/secretBox.js";
 import { loadPlatformDoku } from "../lib/platformDoku.js";
 import { creditPlatformPayment } from "../lib/qrisBalance.js";
 import { makeRateLimiter } from "../lib/clientIp.js";
+import { dokuDetails, gatewayRecordRef, recordPayment, xenditDetails, type GatewayProof } from "../lib/moneyBook.js";
+import { boothsOfVouchers } from "../lib/voucherBooths.js";
+import { boothRefusesVoucher, cashShortfall, discountFor, sessionRefusesVoucher, voucherUnusable } from "../lib/voucherRules.js";
 
 export const paymentRouter = Router();
 
@@ -59,7 +62,7 @@ async function getXenditConfig(tenantId: string) {
 // DOKU: the tenant opts in via tenantSettings.paymentProvider = 'doku' (their own DOKU account). Platform-settled tenants use
 // STUDIODO's DOKU account instead (lib/platformDoku.ts), since their money must land on STUDIODO's account; if that is not
 // configured yet they fall back to the platform Xendit gateway so payments never stop.
-async function getDokuConfig(tenantId: string): Promise<DokuCfg | null> {
+export async function getDokuConfig(tenantId: string): Promise<DokuCfg | null> {
   // Platform-settled tenants are collected on STUDIODO's own DOKU account (Superadmin -> Pembayaran), whatever the tenant picked.
   const [owner] = await db.select({ settlement: tenants.qrisSettlement }).from(tenants).where(eq(tenants.id, tenantId));
   if (owner?.settlement === "platform") return loadPlatformDoku();
@@ -139,26 +142,22 @@ async function getPrintingConfig(tenantId: string) {
 // voucher is found (which amount it's applied to, which session fields it
 // touches) differs per caller.
 type RedeemableVoucher = typeof vouchers.$inferSelect;
-async function findRedeemableVoucher(tenantId: string, code: string): Promise<{ voucher: RedeemableVoucher } | { error: string; status: number }> {
+async function findRedeemableVoucher(tenantId: string, code: string, kioskKeyId: string | undefined): Promise<{ voucher: RedeemableVoucher } | { error: string; status: number }> {
   const normalizedCode = String(code ?? "").trim().toUpperCase();
   if (!normalizedCode) return { error: "Kode voucher wajib diisi", status: 400 };
   const [voucher] = await db.select().from(vouchers).where(and(eq(vouchers.code, normalizedCode), eq(vouchers.tenantId, tenantId)));
-  if (!voucher || !voucher.active) return { error: "Kode voucher tidak aktif", status: 404 };
-  const now = new Date();
-  if ((voucher.startsAt && now < voucher.startsAt) || (voucher.expiresAt && now > voucher.expiresAt)) {
-    return { error: "Voucher berada di luar periode aktif", status: 410 };
-  }
-  if (voucher.maxUses !== null && voucher.usedCount >= voucher.maxUses) {
-    return { error: "Kuota voucher sudah habis", status: 410 };
-  }
-  return { voucher };
+  if (!voucher) return { error: "Kode voucher tidak aktif", status: 404 };
+  const unusable = voucherUnusable(voucher, new Date());
+  if (unusable) return unusable;
+  const allowed = voucher.boothScope === "all" ? [] : (await boothsOfVouchers([voucher.id])).get(voucher.id) ?? [];
+  return boothRefusesVoucher(voucher.boothScope, allowed, kioskKeyId) ?? { voucher };
 }
 
 // Takes one use of a voucher in a single conditional UPDATE. The earlier "read usedCount, then write usedCount + 1" let two requests
 // arriving together both pass the quota check, so a one-use cash voucher could pay for two sessions. Returns false when the
 // voucher was used up (or switched off) by someone else in the meantime.
-async function claimVoucherUse(voucher: RedeemableVoucher, deactivate = false): Promise<boolean> {
-  const claimed = await db.update(vouchers)
+async function claimVoucherUse(dbx: Pick<typeof db, "update">, voucher: RedeemableVoucher, deactivate = false): Promise<boolean> {
+  const claimed = await dbx.update(vouchers)
     .set(deactivate ? { usedCount: sql`${vouchers.usedCount} + 1`, active: false } : { usedCount: sql`${vouchers.usedCount} + 1` })
     .where(and(eq(vouchers.id, voucher.id), eq(vouchers.active, true), sql`(${vouchers.maxUses} is null or ${vouchers.usedCount} < ${vouchers.maxUses})`))
     .returning({ id: vouchers.id });
@@ -166,18 +165,22 @@ async function claimVoucherUse(voucher: RedeemableVoucher, deactivate = false): 
 }
 const VOUCHER_TAKEN = { error: "Kuota voucher sudah habis" };
 
-async function completeAdditionalPrintPayment(tenantId: string, sessionId: string) {
-  const [session] = await db.select().from(sessions).where(and(eq(sessions.id, sessionId), eq(sessions.tenantId, tenantId)));
-  if (!session || session.additionalPrintsPending <= 0) return;
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/** Adds the pending extra prints to the session. The row is locked, so two confirmations can never add the charge twice. */
+async function completeAdditionalPrintPayment(tx: Tx, tenantId: string, sessionId: string, unitPrice: number): Promise<boolean> {
+  const [session] = await tx.select().from(sessions).where(and(eq(sessions.id, sessionId), eq(sessions.tenantId, tenantId))).for("update");
+  if (!session || session.additionalPrintsPending <= 0) return false;
   const count = session.additionalPrintsPending;
-  const amount = Number(session.totalAmount ?? 0) + count * Number((await getPrintingConfig(tenantId)).price);
-  await db.update(sessions).set({
+  const amount = Number(session.totalAmount ?? 0) + count * unitPrice;
+  await tx.update(sessions).set({
     additionalPrintsPaid: session.additionalPrintsPaid + count,
     additionalPrintsPending: 0,
     totalAmount: amount.toFixed(2),
     paymentStatus: "success",
     paymentPurpose: "session",
   }).where(and(eq(sessions.id, sessionId), eq(sessions.tenantId, tenantId)));
+  return true;
 }
 
 // Marks a session (or its extra-print charge) as paid after a gateway confirmed it. The session must belong to this tenant,
@@ -198,44 +201,93 @@ async function creditWallet(tenantId: string, sessionId: string, amount: number,
   await creditPlatformPayment(tenantId, sessionId, amount, ref);
 }
 
+/**
+ * Credits money that did not settle a charge (a second QR was paid, or too little). It reached STUDIODO's account, so it is owed to
+ * the tenant, who handles the customer. One guard: a payment credited BEFORE the money book existed would look new when the gateway
+ * re-delivers it, so a session that only has old history is left for a manual adjustment instead of risking paying it twice.
+ */
+async function creditExtraMoney(tenantId: string, sessionId: string, amount: number, recordRef: string, method: string) {
+  const [[wallet], records] = await Promise.all([
+    db.select({ id: walletLedger.id }).from(walletLedger).where(and(eq(walletLedger.tenantId, tenantId), eq(walletLedger.sessionId, sessionId), eq(walletLedger.kind, "payment"))).limit(1),
+    db.select({ ref: paymentRecords.ref, estimated: paymentRecords.estimated, flag: paymentRecords.flag }).from(paymentRecords).where(and(eq(paymentRecords.tenantId, tenantId), eq(paymentRecords.sessionId, sessionId))),
+  ]);
+  const hasOldHistory = Boolean(wallet) || records.some((r) => r.estimated);
+  const settledSinceTheBook = records.some((r) => r.ref !== recordRef && !r.estimated && !r.flag);
+  if (hasOldHistory && !settledSinceTheBook) {
+    console.warn(`[wallet] Uang tambahan sesi ${sessionId} (Rp ${amount}) tidak otomatis dikreditkan: sesi berasal dari data lama. Periksa lalu koreksi manual bila perlu.`);
+    return;
+  }
+  await creditWallet(tenantId, sessionId, amount, `extra:${recordRef}`, method);
+}
+
 // `forAdditional` is set by webhooks that learn WHICH invoice was paid from the payload (an extra-print invoice carries "-additional-"):
 // a re-delivered notification for the first payment must never complete a later extra-print charge, and vice versa. Callers that
 // asked the gateway about the session's CURRENT invoice themselves (status polling) leave it undefined.
-async function settlePayment(tenantId: string, sessionId: string, paidAmount: number, method: string, label: string, forAdditional?: boolean) {
-  const [session] = await db.select({ paymentStatus: sessions.paymentStatus, paymentPurpose: sessions.paymentPurpose, tenantId: sessions.tenantId, totalAmount: sessions.totalAmount, additionalPrintsPending: sessions.additionalPrintsPending, additionalPrintsPaid: sessions.additionalPrintsPaid }).from(sessions).where(eq(sessions.id, sessionId));
+// Every gateway-confirmed payment is also written to the money book, in the same transaction that settles the charge.
+async function settlePayment(tenantId: string, sessionId: string, paidAmount: number, method: string, label: string, proof: GatewayProof, forAdditional?: boolean) {
+  const [session] = await db.select({ paymentStatus: sessions.paymentStatus, paymentPurpose: sessions.paymentPurpose, tenantId: sessions.tenantId, totalAmount: sessions.totalAmount, additionalPrintsPending: sessions.additionalPrintsPending, additionalPrintsPaid: sessions.additionalPrintsPaid, kioskKeyId: sessions.kioskKeyId }).from(sessions).where(eq(sessions.id, sessionId));
   if (session?.tenantId !== tenantId) return;
+  // An invoice that is already in the book has done its work: a re-delivered notification must never settle a LATER charge.
+  const [seen] = await db.select({ id: paymentRecords.id }).from(paymentRecords).where(and(eq(paymentRecords.tenantId, tenantId), eq(paymentRecords.ref, gatewayRecordRef(proof))));
+  if (seen) return;
+  const unitPrice = (await getPrintingConfig(tenantId)).price;
+  const additional = forAdditional ?? session.paymentPurpose === "additional_print";
+  const expected = additional ? session.additionalPrintsPending * unitPrice : Number(session.totalAmount ?? 0);
+  const amount = Number.isFinite(paidAmount) ? paidAmount : expected;
+  const entry = (flag: "duplicate" | "underpaid" | null) => ({
+    tenantId, ref: gatewayRecordRef(proof), source: additional ? "additional_print" : "session", method: "qris", provider: proof.provider,
+    amount: amount.toFixed(2), sessionId, kioskKeyId: session.kioskKeyId, gatewayRef: proof.invoice, gatewayTxnId: proof.txnId ?? null,
+    gatewayDetails: proof.details ?? {}, confirmedVia: proof.confirmedVia, flag: proof.sandbox ? "sandbox" : flag,
+  });
+  // Money for a charge that is not (or no longer) waiting: a re-delivery of the same invoice is ignored by the book's unique ref,
+  // anything else is a second payment someone has to look at.
+  const bookExtra = async (flag: "duplicate" | "underpaid") => {
+    if (amount <= 0) return;
+    const row = entry(flag);
+    // Only the call that actually wrote the row credits it; sandbox money is never credited.
+    if ((await recordPayment(db, row)) && !proof.sandbox) await creditExtraMoney(tenantId, sessionId, amount, row.ref, method);
+  };
+  const recordExtra = () => bookExtra("duplicate");
+
   if (forAdditional !== undefined && forAdditional !== (session.paymentPurpose === "additional_print")) {
     console.warn(`[${label}] Notifikasi ${forAdditional ? "cetak tambahan" : "pembayaran sesi"} tidak cocok dengan status sesi ${sessionId}, diabaikan (kemungkinan kiriman ulang).`);
+    // An extra-print invoice only counts as extra money once that charge exists; before that the amount is unknown.
+    if (Number.isFinite(paidAmount)) await recordExtra();
     return;
   }
+  if (Number.isFinite(paidAmount) && paidAmount < expected) {
+    console.warn(`[${label}] Jumlah dibayar (${paidAmount}) kurang dari ${additional ? "cetak tambahan" : "total sesi"} (${expected}) untuk sesi ${sessionId}, diabaikan.`);
+    await bookExtra("underpaid");
+    return;
+  }
+
   if (session.paymentPurpose === "additional_print") {
-    const expected = session.additionalPrintsPending * (await getPrintingConfig(tenantId)).price;
-    if (Number.isFinite(paidAmount) && paidAmount < expected) {
-      console.warn(`[${label}] Jumlah dibayar (${paidAmount}) kurang dari cetak tambahan yang diharapkan (${expected}) untuk sesi ${sessionId}, diabaikan.`);
-    } else {
-      await completeAdditionalPrintPayment(tenantId, sessionId);
-      // Only money the gateway really received is credited to a platform-settled tenant's wallet (a voucher-paid extra print is not).
-      await creditWallet(tenantId, sessionId, expected, `additional:${session.additionalPrintsPaid + session.additionalPrintsPending}`, method);
-    }
+    const done = await db.transaction(async (tx) => {
+      if (!(await completeAdditionalPrintPayment(tx, tenantId, sessionId, unitPrice))) return false;
+      await recordPayment(tx, entry(null));
+      return true;
+    });
+    if (!done) return recordExtra();
+    // Only money the gateway really received is credited to a platform-settled tenant's wallet (a voucher-paid extra print is not).
+    await creditWallet(tenantId, sessionId, expected, `additional:${session.additionalPrintsPaid + session.additionalPrintsPending}`, method);
   } else {
-    const expected = Number(session.totalAmount ?? 0);
-    if (Number.isFinite(paidAmount) && paidAmount < expected) {
-      console.warn(`[${label}] Jumlah dibayar (${paidAmount}) kurang dari total sesi (${expected}) untuk sesi ${sessionId}, diabaikan.`);
-    } else {
-      // Only the call that actually flips the session to paid credits the wallet / expires siblings: a notification delivered twice,
-      // or arriving after a voucher already paid the session, finds it settled and does nothing (so it can never credit money twice).
-      const flipped = await db.update(sessions).set({ paymentStatus: "success", paymentMethod: method })
+    // Only the call that actually flips the session to paid credits the wallet / expires siblings: a notification delivered twice,
+    // or arriving after a voucher already paid the session, finds it settled and does nothing (so it can never credit money twice).
+    const flipped = await db.transaction(async (tx) => {
+      const rows = await tx.update(sessions).set({ paymentStatus: "success", paymentMethod: method })
         .where(and(eq(sessions.id, sessionId), eq(sessions.tenantId, tenantId), ne(sessions.paymentStatus, "success"))).returning({ id: sessions.id });
-      if (flipped.length === 0) return;
-      // The session had already been closed (expired/failed) when the money arrived: a stale QR was paid or the callback came very late.
-      // The payment is real and credited, so flag it for the admin (payment log) instead of letting it pass unnoticed.
-      if (session.paymentStatus === "expired" || session.paymentStatus === "failed") {
-        console.warn(`[${label}] Pembayaran sesi ${sessionId} masuk SETELAH sesi ditutup (${session.paymentStatus}) - ditandai terlambat.`);
-        await db.update(sessions).set({ paidLateAt: new Date() }).where(eq(sessions.id, sessionId));
-      }
-      await creditWallet(tenantId, sessionId, expected, "session", method);
-      expireSiblingPendingSessions(tenantId, sessionId).catch(console.error);
+      if (rows.length > 0 && amount > 0) await recordPayment(tx, entry(null));
+      return rows.length > 0;
+    });
+    if (!flipped) return recordExtra();
+    // The session had already been closed (expired/failed) when the money arrived: a stale QR was paid or the callback came very late.
+    // The payment is real and credited, so flag it for the admin (payment log) instead of letting it pass unnoticed.
+    if (session.paymentStatus === "expired" || session.paymentStatus === "failed") {
+      console.warn(`[${label}] Pembayaran sesi ${sessionId} masuk SETELAH sesi ditutup (${session.paymentStatus}) - ditandai terlambat.`);
+      await db.update(sessions).set({ paidLateAt: new Date() }).where(eq(sessions.id, sessionId));
     }
+    await creditWallet(tenantId, sessionId, expected, "session", method);
+    expireSiblingPendingSessions(tenantId, sessionId).catch(console.error);
   }
 }
 
@@ -249,12 +301,14 @@ paymentRouter.post("/qris", requireKioskAuth, requireActiveSubscription, async (
   // Independent reads — run concurrently instead of paying two sequential
   // DB round-trips before we're even able to start the Xendit call.
   const [[session], xendit, doku] = await Promise.all([
-    db.select({ totalAmount: sessions.totalAmount }).from(sessions).where(and(eq(sessions.id, sessionId), eq(sessions.tenantId, tenantId))),
+    db.select({ totalAmount: sessions.totalAmount, paymentStatus: sessions.paymentStatus }).from(sessions).where(and(eq(sessions.id, sessionId), eq(sessions.tenantId, tenantId))),
     getXenditConfig(tenantId),
     getDokuConfig(tenantId),
   ]);
   const amount = Number(session?.totalAmount ?? 0);
   if (!session || amount <= 0) return res.status(400).json({ error: "Total pembayaran tidak valid" });
+  // A new QR would put a paid session back to "pending" and rewrite how it was paid.
+  if (session.paymentStatus === "success") return res.status(409).json({ error: "Sesi ini sudah lunas." });
 
   if (doku) {
     try {
@@ -351,7 +405,7 @@ paymentRouter.post("/additional-print", requireKioskAuth, requireActiveSubscript
   }
   const xendit = await getXenditConfig(tenantId);
   if (xendit.demoMode) {
-    setTimeout(() => completeAdditionalPrintPayment(tenantId, sessionId).catch(console.error), 3000);
+    setTimeout(() => db.transaction((tx) => completeAdditionalPrintPayment(tx, tenantId, sessionId, config.price)).catch(console.error), 3000);
     return res.json({ demo: true, qrString: `DEMO-ADDITIONAL-${sessionId}-${Date.now()}`, expiresInSeconds: 3, amount });
   }
   if (!xendit.secretKey) {
@@ -397,45 +451,36 @@ paymentRouter.post("/additional-print/voucher", requireKioskAuth, limitVoucherGu
   if (!session) return res.status(404).json({ error: "Sesi tidak ditemukan" });
   if (session.paymentStatus !== "success") return res.status(400).json({ error: "Sesi belum lunas" });
 
-  const found = await findRedeemableVoucher(tenantId, code);
+  const found = await findRedeemableVoucher(tenantId, code, req.kioskKeyId);
   if ("error" in found) return res.status(found.status).json({ error: found.error });
   const voucher = found.voucher;
   if (voucher.frameId) return res.status(400).json({ error: "Voucher frame custom hanya untuk memulai sesi foto, bukan cetak tambahan." });
   const chargeAmount = quantity * config.price;
 
-  if (voucher.voucherType === "cash") {
-    const cashAmount = Number(voucher.cashAmount ?? 0);
-    if (cashAmount < chargeAmount) return res.status(400).json({ error: `Nominal invoice cash kurang. Total cetak tambahan Rp ${chargeAmount.toLocaleString("id-ID")}.` });
-    if (!(await claimVoucherUse(voucher, true))) return res.status(410).json(VOUCHER_TAKEN);
-    await db.update(sessions).set({ additionalPrintsPending: quantity }).where(and(eq(sessions.id, sessionId), eq(sessions.tenantId, tenantId)));
-    await completeAdditionalPrintPayment(tenantId, sessionId);
-    await db.insert(voucherRedemptions).values({
-      tenantId, voucherId: voucher.id, sessionId, redemptionPurpose: "additional_print",
-      originalAmount: chargeAmount.toFixed(2), discountAmount: "0.00", finalAmount: chargeAmount.toFixed(2),
-    });
-    return res.json({ valid: true, amount: 0, cash: true });
+  const isCash = voucher.voucherType === "cash";
+  if (isCash) {
+    const short = cashShortfall(voucher, chargeAmount, "Total cetak tambahan");
+    if (short) return res.status(short.status).json({ error: short.error });
   }
+  // No partial-then-QRIS-remainder flow exists for this charge (unlike the main session, which can top up the rest via QRIS after
+  // a partial discount), so a discount voucher must cover the full print charge or the customer is pointed at QRIS instead.
+  const { discount, payable: remaining } = isCash ? { discount: 0, payable: chargeAmount } : discountFor(voucher, chargeAmount);
+  if (!isCash && remaining > 0) return res.status(400).json({ error: "Voucher ini tidak menutupi seluruh biaya cetak tambahan. Gunakan QRIS untuk melanjutkan." });
 
-  // No partial-then-QRIS-remainder flow exists for this charge (unlike the
-  // main session, which can top up the rest via QRIS after a partial
-  // discount) — building one is out of scope, so a discount voucher must
-  // cover the full print charge or the customer is pointed at QRIS instead.
-  const discount = voucher.discountType === "free"
-    ? chargeAmount
-    : voucher.discountType === "percent"
-      ? chargeAmount * Number(voucher.discountValue) / 100
-      : Math.min(chargeAmount, Number(voucher.discountValue));
-  const remaining = Math.max(0, Math.round(chargeAmount - discount));
-  if (remaining > 0) return res.status(400).json({ error: "Voucher ini tidak menutupi seluruh biaya cetak tambahan. Gunakan QRIS untuk melanjutkan." });
-
-  if (!(await claimVoucherUse(voucher))) return res.status(410).json(VOUCHER_TAKEN);
-  await db.update(sessions).set({ additionalPrintsPending: quantity }).where(and(eq(sessions.id, sessionId), eq(sessions.tenantId, tenantId)));
-  await completeAdditionalPrintPayment(tenantId, sessionId);
-  await db.insert(voucherRedemptions).values({
-    tenantId, voucherId: voucher.id, sessionId, redemptionPurpose: "additional_print",
-    originalAmount: chargeAmount.toFixed(2), discountAmount: discount.toFixed(2), finalAmount: "0.00",
+  const applied = await db.transaction(async (tx) => {
+    const [locked] = await tx.select({ paymentStatus: sessions.paymentStatus }).from(sessions).where(and(eq(sessions.id, sessionId), eq(sessions.tenantId, tenantId))).for("update");
+    if (locked?.paymentStatus !== "success") return { error: "Sesi belum lunas", status: 400 };
+    if (!(await claimVoucherUse(tx, voucher, isCash))) return { ...VOUCHER_TAKEN, status: 410 };
+    await tx.update(sessions).set({ additionalPrintsPending: quantity }).where(and(eq(sessions.id, sessionId), eq(sessions.tenantId, tenantId)));
+    await completeAdditionalPrintPayment(tx, tenantId, sessionId, config.price);
+    await tx.insert(voucherRedemptions).values({
+      tenantId, voucherId: voucher.id, sessionId, redemptionPurpose: "additional_print", kioskKeyId: req.kioskKeyId ?? null,
+      originalAmount: chargeAmount.toFixed(2), discountAmount: discount.toFixed(2), finalAmount: (isCash ? chargeAmount : 0).toFixed(2),
+    });
+    return null;
   });
-  res.json({ valid: true, amount: 0 });
+  if (applied) return res.status(applied.status).json({ error: applied.error });
+  res.json(isCash ? { valid: true, amount: 0, cash: true } : { valid: true, amount: 0 });
 });
 
 const lastDokuCheck = new Map<string, number>();
@@ -455,20 +500,28 @@ paymentRouter.get("/status/:sessionId", requireKioskAuth, async (req, res) => {
     if (due) lastDokuCheck.set(sid, Date.now());
     const doku = due ? await getDokuConfig(req.tenantId!) : null;
     // The current invoice first, then the older ones (a customer may have paid the QR from before "Buat QRIS baru"). Capped at 3 to bound DOKU calls.
-    const refs = [ref?.invoice, ...[...(ref?.history ?? [])].reverse()].filter((v, i, all): v is string => Boolean(v) && all.indexOf(v) === i).slice(0, 3);
-    let paid = false;
+    // Only invoices of the charge being waited for: while an extra print is unpaid, the session's own (paid) invoice must never
+    // count for it, and an invoice already in the money book has been used.
+    const wantsAdditional = session.additionalPrintsPending > 0;
+    const used = doku ? new Set((await db.select({ gatewayRef: paymentRecords.gatewayRef }).from(paymentRecords).where(and(eq(paymentRecords.tenantId, req.tenantId!), eq(paymentRecords.sessionId, sid)))).map((r) => r.gatewayRef)) : new Set<string | null>();
+    const refs = [ref?.invoice, ...[...(ref?.history ?? [])].reverse()]
+      .filter((v, i, all): v is string => Boolean(v) && all.indexOf(v) === i)
+      .filter((v) => v.split("|")[0].includes("-additional-") === wantsAdditional && !used.has(v.split("|")[0]))
+      .slice(0, 3);
+    let paidRef = "";
     if (doku) {
       for (const invoiceRef of refs) {
         try {
           const qrisRef = parseDokuQrisRef(invoiceRef);
-          if (qrisRef && doku.snap ? (await queryDokuQris(doku, qrisRef)).paid : await dokuInvoicePaid(doku, invoiceRef)) { paid = true; break; }
+          if (qrisRef && doku.snap ? (await queryDokuQris(doku, qrisRef)).paid : await dokuInvoicePaid(doku, invoiceRef)) { paidRef = invoiceRef; break; }
         } catch (error) {
           console.error("[doku-status] gagal cek invoice", invoiceRef, error);
         }
       }
     }
-    if (paid) {
-      await settlePayment(req.tenantId!, String(req.params.sessionId), NaN, "doku", "doku-status");
+    if (paidRef) {
+      const [partnerReferenceNo, referenceNo] = paidRef.split("|");
+      await settlePayment(req.tenantId!, String(req.params.sessionId), NaN, "doku", "doku-status", { provider: "doku", invoice: partnerReferenceNo, txnId: referenceNo || null, confirmedVia: "status_check", sandbox: !doku!.production });
       const [fresh] = await db.select({ paymentStatus: sessions.paymentStatus, additionalPrintsPaid: sessions.additionalPrintsPaid, additionalPrintsPending: sessions.additionalPrintsPending }).from(sessions).where(eq(sessions.id, String(req.params.sessionId)));
       if (fresh) return res.json({ status: fresh.paymentStatus, additionalPrintsPaid: fresh.additionalPrintsPaid, additionalPrintsPending: fresh.additionalPrintsPending });
     }
@@ -490,49 +543,48 @@ paymentRouter.post("/voucher", requireKioskAuth, limitVoucherGuesses, requireAct
   const { sessionId, code } = req.body as { sessionId: string; code: string };
   if (!sessionId || !String(code ?? "").trim()) return res.status(400).json({ error: "sessionId dan code wajib diisi" });
 
-  const found = await findRedeemableVoucher(tenantId, code);
+  const found = await findRedeemableVoucher(tenantId, code, req.kioskKeyId);
   if ("error" in found) return res.status(found.status).json({ error: found.error });
   const voucher = found.voucher;
-  const [session] = await db.select({ totalAmount: sessions.totalAmount, packageId: sessions.packageId }).from(sessions).where(and(eq(sessions.id, sessionId), eq(sessions.tenantId, tenantId)));
-  if (!session) return res.status(404).json({ error: "Sesi tidak ditemukan" });
 
-  if (voucher.voucherType === "cash") {
-    const cashAmount = Number(voucher.cashAmount ?? 0);
-    const sessionAmount = Number(session.totalAmount ?? 0);
-    if (cashAmount < sessionAmount) return res.status(400).json({ error: `Nominal invoice cash kurang. Total sesi Rp ${sessionAmount.toLocaleString("id-ID")}.` });
-    if (!(await claimVoucherUse(voucher, true))) return res.status(410).json(VOUCHER_TAKEN);
-    await db.update(sessions).set({ paymentStatus: "success", paymentMethod: "cash", voucherCode: voucher.code }).where(and(eq(sessions.id, sessionId), eq(sessions.tenantId, tenantId)));
-    expireSiblingPendingSessions(tenantId, sessionId).catch(console.error);
-    await db.insert(voucherRedemptions).values({
-      tenantId, voucherId: voucher.id, sessionId, redemptionPurpose: "session",
-      originalAmount: sessionAmount.toFixed(2), discountAmount: "0.00", finalAmount: sessionAmount.toFixed(2),
+  // One transaction with the session row locked: two redemptions arriving together are judged one after the other, and a code is
+  // only used up when the session really accepts it.
+  const outcome = await db.transaction(async (tx) => {
+    const [session] = await tx
+      .select({ totalAmount: sessions.totalAmount, paymentStatus: sessions.paymentStatus, paymentPurpose: sessions.paymentPurpose })
+      .from(sessions).where(and(eq(sessions.id, sessionId), eq(sessions.tenantId, tenantId))).for("update");
+    if (!session) return { error: "Sesi tidak ditemukan", status: 404 };
+    const [discounted] = await tx.select({ id: voucherRedemptions.id }).from(voucherRedemptions)
+      .innerJoin(vouchers, eq(voucherRedemptions.voucherId, vouchers.id))
+      .where(and(eq(voucherRedemptions.sessionId, sessionId), eq(voucherRedemptions.redemptionPurpose, "session"), ne(vouchers.voucherType, "cash"))).limit(1);
+    const refusal = sessionRefusesVoucher(session, voucher, Boolean(discounted));
+    if (refusal) return refusal;
+
+    const originalAmount = Number(session.totalAmount ?? 0);
+    const isCash = voucher.voucherType === "cash";
+    if (isCash) {
+      const short = cashShortfall(voucher, originalAmount, "Total sesi");
+      if (short) return short;
+    }
+    const { discount, payable } = isCash ? { discount: 0, payable: originalAmount } : discountFor(voucher, originalAmount);
+    if (!(await claimVoucherUse(tx, voucher, isCash))) return { ...VOUCHER_TAKEN, status: 410 };
+    const paid = isCash || payable === 0;
+    await tx.update(sessions).set(isCash
+      ? { paymentStatus: "success", paymentMethod: "cash", voucherCode: voucher.code }
+      : { paymentStatus: paid ? "success" : "pending", paymentMethod: "voucher", voucherCode: voucher.code, totalAmount: payable.toFixed(2) })
+      .where(and(eq(sessions.id, sessionId), eq(sessions.tenantId, tenantId)));
+    await tx.insert(voucherRedemptions).values({
+      tenantId, voucherId: voucher.id, sessionId, redemptionPurpose: "session", kioskKeyId: req.kioskKeyId ?? null,
+      originalAmount: originalAmount.toFixed(2), discountAmount: discount.toFixed(2), finalAmount: payable.toFixed(2),
     });
-    const frame = await applyVoucherFrame(tenantId, sessionId, voucher.frameId);
-    return res.json({ valid: true, amount: sessionAmount, discount: 0, cash: true, invoiceNumber: voucher.invoiceNumber, frame });
-  }
-
-  const originalAmount = Number(session.totalAmount ?? 0);
-  const discount = voucher.discountType === "free"
-    ? originalAmount
-    : voucher.discountType === "percent"
-      ? originalAmount * Number(voucher.discountValue) / 100
-      : Math.min(originalAmount, Number(voucher.discountValue));
-  const amount = Math.max(0, Math.round(originalAmount - discount));
-
-  if (!(await claimVoucherUse(voucher))) return res.status(410).json(VOUCHER_TAKEN);
-  await db.update(sessions).set({
-    paymentStatus: amount === 0 ? "success" : "pending",
-    paymentMethod: "voucher",
-    voucherCode: voucher.code,
-    totalAmount: amount.toFixed(2),
-  }).where(and(eq(sessions.id, sessionId), eq(sessions.tenantId, tenantId)));
-  await db.insert(voucherRedemptions).values({
-    tenantId, voucherId: voucher.id, sessionId, redemptionPurpose: "session",
-    originalAmount: originalAmount.toFixed(2), discountAmount: discount.toFixed(2), finalAmount: amount.toFixed(2),
+    return { ok: true as const, isCash, paid, amount: payable, discount };
   });
-  if (amount === 0) expireSiblingPendingSessions(tenantId, sessionId).catch(console.error);
+  if (!("ok" in outcome)) return res.status(outcome.status).json({ error: outcome.error });
+
+  if (outcome.paid) expireSiblingPendingSessions(tenantId, sessionId).catch(console.error);
   const frame = await applyVoucherFrame(tenantId, sessionId, voucher.frameId);
-  res.json({ valid: true, amount, discount, voucherCode: voucher.code, frame });
+  if (outcome.isCash) return res.json({ valid: true, amount: outcome.amount, discount: 0, cash: true, invoiceNumber: voucher.invoiceNumber, frame });
+  res.json({ valid: true, amount: outcome.amount, discount: outcome.discount, voucherCode: voucher.code, frame });
 });
 
 // Xendit webhook (for production mode) — one URL per tenant, registered by that tenant in their own Xendit dashboard
@@ -563,7 +615,10 @@ paymentRouter.post("/webhook/xendit/:tenantId", async (req, res) => {
   // so an unparseable amount falls back to trusting the token check alone.
   const paidAmount = Number(event?.amount ?? event?.data?.amount ?? NaN);
   if (sessionId && ["SUCCEEDED", "COMPLETED", "PAID", "SETTLED"].includes(status)) {
-    await settlePayment(tenantId, sessionId, paidAmount, "qris", "xendit-webhook", String(externalId ?? "").includes("-additional-"));
+    const details = xenditDetails(event);
+    await settlePayment(tenantId, sessionId, paidAmount, "qris", "xendit-webhook",
+      { provider: "xendit", invoice: String(externalId), txnId: details.paymentId ?? null, confirmedVia: "webhook", sandbox: Boolean(xendit.secretKey?.startsWith("xnd_development_")), details },
+      String(externalId ?? "").includes("-additional-"));
   }
   res.status(200).end();
 });
@@ -582,7 +637,13 @@ paymentRouter.post("/webhook/doku/:tenantId", async (req, res) => {
   const invoice = String(event?.order?.invoice_number ?? "");
   const sessionId = invoice.split(/-(?:additional|q)-/)[0];
   if (sessionId && status === "SUCCESS") {
-    await settlePayment(tenantId, sessionId, Number(event?.order?.amount ?? NaN), "doku", "doku-webhook", invoice.includes("-additional-"));
+    // A direct-QRIS invoice is stored as "<invoice>|<DOKU reference>": recover that reference for the book.
+    const [known] = await db.select({ history: sessions.paymentInvoices }).from(sessions).where(and(eq(sessions.id, sessionId), eq(sessions.tenantId, tenantId)));
+    const snapRef = (known?.history ?? []).find((v) => v.startsWith(`${invoice}|`))?.split("|")[1];
+    const details = dokuDetails(event);
+    await settlePayment(tenantId, sessionId, Number(event?.order?.amount ?? NaN), "doku", "doku-webhook",
+      { provider: "doku", invoice, txnId: snapRef || details.originalRequestId || null, confirmedVia: "webhook", sandbox: !doku.production, details },
+      invoice.includes("-additional-"));
   }
   res.status(200).json({ ok: true });
 });
@@ -601,7 +662,9 @@ paymentRouter.post("/webhook/doku-qris/:tenantId", async (req, res) => {
       const doku = await getDokuConfig(tenantId);
       const [ref] = await db.select({ invoice: sessions.xenditInvoiceId }).from(sessions).where(and(eq(sessions.id, sessionId), eq(sessions.tenantId, tenantId)));
       const qrisRef = parseDokuQrisRef(ref?.invoice);
-      if (doku?.snap && qrisRef && (await queryDokuQris(doku, qrisRef)).paid) await settlePayment(tenantId, sessionId, NaN, "doku", "doku-qris-notify");
+      if (doku?.snap && qrisRef && (await queryDokuQris(doku, qrisRef)).paid) {
+        await settlePayment(tenantId, sessionId, NaN, "doku", "doku-qris-notify", { provider: "doku", invoice: qrisRef.partnerReferenceNo, txnId: qrisRef.referenceNo, confirmedVia: "webhook", sandbox: !doku.production });
+      }
     } catch (error) {
       console.error("[doku-qris] gagal memproses notifikasi", error);
     }

@@ -23,6 +23,11 @@ import KioskKeys from "./KioskKeys";
 import KioskFlowSettings from "./KioskFlowSettings";
 import PaymentSettings from "./PaymentSettings";
 import VoucherManagement from "./VoucherManagement";
+import DailyIncomePanel from "@/components/finance/DailyIncomePanel";
+import TransactionHistory from "@/components/finance/TransactionHistory";
+import BoothPricePanel from "@/components/finance/BoothPricePanel";
+import CashierPanel from "@/components/cashier/CashierPanel";
+import { ownerApi } from "@/lib/financeApi";
 import CameraSettings from "./CameraSettings";
 import PrinterSettings from "./PrinterSettings";
 import OperatorAccessSettings from "./OperatorAccessSettings";
@@ -38,7 +43,7 @@ import AppTour from "@/components/AppTour";
 import { TOUR_STEPS, pendingTour, type TourStep } from "@/lib/tourSteps";
 import type { StudiodoUpdaterStatus } from "@/types/electron";
 
-type Section = "monitor" | "control" | "gallery" | "kiosk" | "flow" | "events" | "finance" | "crm" | "traffic" | "media";
+type Section = "monitor" | "control" | "gallery" | "kiosk" | "flow" | "events" | "cashier" | "finance" | "crm" | "traffic" | "media";
 const sections: { id: Section; label: string; icon: string; group: string; hint: string }[] = [
   { id: "monitor", label: "Monitor Booth", icon: "dashboard", group: "Operasional", hint: "Semua booth dalam satu layar: siapa yang sedang sesi, menunggu bayar, atau offline." },
   { id: "control", label: "Kustomisasi Kiosk", icon: "sliders", group: "Tampilan", hint: "Logo, warna, tombol, dan teks kiosk — lihat hasilnya langsung di pratinjau kiosk asli." },
@@ -46,7 +51,8 @@ const sections: { id: Section; label: string; icon: string; group: string; hint:
   { id: "kiosk", label: "Kiosk", icon: "monitor", group: "Operasional", hint: "Kunci kiosk, kamera, dan printer di PC booth." },
   { id: "flow", label: "Flow Kiosk", icon: "shuffle", group: "Operasional", hint: "Urutan layar yang dilalui pelanggan." },
   { id: "events", label: "Event", icon: "ticket", group: "Operasional", hint: "Atur event per booth, jadwal, dan kuota. Setiap event punya dashboard sendiri." },
-  { id: "finance", label: "Finance", icon: "wallet", group: "Bisnis", hint: "Pendapatan, paket, harga, dan voucher." },
+  { id: "cashier", label: "Kasir", icon: "ticket", group: "Bisnis", hint: "Terima pembayaran cash, buat invoice dan kode booth, kelola shift dan akun crew." },
+  { id: "finance", label: "Finance", icon: "wallet", group: "Bisnis", hint: "Penghasilan harian, transaksi, harga, dan voucher." },
   { id: "crm", label: "Pelanggan / CRM", icon: "users", group: "Bisnis", hint: "Semua pelanggan di satu tempat: hubungi lewat WhatsApp, catatan, label, dan riwayat sesi." },
   { id: "traffic", label: "Traffic", icon: "activity", group: "Bisnis", hint: "Jumlah sesi dan performa booth per hari." },
   { id: "media", label: "Database Foto & Video", icon: "folder", group: "Bisnis", hint: "Semua foto, GIF, dan video dari setiap sesi." },
@@ -77,34 +83,6 @@ function CompactStat({ label, value, detail, icon = "chart" }: { label: string; 
         {detail && <p className="truncate text-[11px] font-medium text-accent">{detail}</p>}
       </div>
     </div>
-  );
-}
-
-// Finance > Transaksi: compact table inside its own scrolling panel; latest rows first with a "Tampilkan semua" toggle.
-function TransactionsPanel({ sessions }: { sessions: any[] }) {
-  const [showAll, setShowAll] = useState(false);
-  const rows = sessions.filter((item) => item.paymentStatus !== "expired").slice().reverse();
-  const hidden = sessions.length - rows.length;
-  const visible = showAll ? rows.slice(0, 200) : rows.slice(0, 12);
-  return (
-    <section className={panel}>
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="font-display text-xl font-semibold">Transaksi terbaru</h3>
-        <span className="text-xs text-fg/40">{hidden > 0 ? `${hidden} sesi yang tidak jadi dibayar disembunyikan · ` : ""}{visible.length} dari {rows.length}</span>
-      </div>
-      <div className="mt-3 overflow-x-auto">
-        <table className="w-full text-left text-sm">
-          <thead className="text-xs uppercase tracking-wider text-fg/45"><tr><th className="px-3 py-2">Waktu</th><th className="px-3 py-2">Metode</th><th className="px-3 py-2">Status</th><th className="px-3 py-2 text-right">Total</th></tr></thead>
-          <tbody>
-            {visible.map((item: any) => { const status = paymentStatusBadge(item.paymentStatus, item.createdAt); return (
-              <tr key={item.id} className="border-t border-fg/10"><td className="px-3 py-2 text-fg/60">{new Date(item.createdAt).toLocaleString("id-ID")}</td><td className="px-3 py-2">{paymentMethodLabel(item.paymentMethod)}</td><td className="px-3 py-2"><span className={`rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase ${status.className}`}>{status.label}</span>{item.paidLateAt && <span title="Pembayaran masuk setelah sesi ditutup (QR lama / notifikasi terlambat). Uang sudah diterima — hubungi customer bila perlu." className="ml-1.5 rounded-full bg-amber-300/25 px-2.5 py-1 text-[10px] font-semibold uppercase text-amber-700">Dibayar terlambat</span>}</td><td className="px-3 py-2 text-right">{money(Number(item.totalAmount ?? 0))}</td></tr>
-            ); })}
-            {rows.length === 0 && <tr><td colSpan={4} className="px-3 py-8 text-center text-fg/40">Belum ada transaksi.</td></tr>}
-          </tbody>
-        </table>
-      </div>
-      {rows.length > 12 && <button type="button" onClick={() => setShowAll((v) => !v)} className="mt-3 text-sm font-semibold text-accent hover:underline">{showAll ? "Tampilkan lebih sedikit" : `Tampilkan semua (${Math.min(rows.length, 200)})`}</button>}
-    </section>
   );
 }
 
@@ -562,10 +540,10 @@ const KIOSK_SUBTABS = [
 type KioskSubtab = (typeof KIOSK_SUBTABS)[number]["id"];
 
 const FINANCE_SUBTABS = [
+  { id: "income", label: "Penghasilan" },
   { id: "transactions", label: "Transaksi" },
-  { id: "packages", label: "Paket Foto" },
+  { id: "packages", label: "Harga & Paket" },
   { id: "gateway", label: "Pembayaran" },
-  { id: "event", label: "Event" },
   { id: "promo", label: "Voucher & Promosi" },
   { id: "withdraw", label: "Saldo & Penarikan" },
 ] as const;
@@ -667,7 +645,11 @@ function AppVersionFooter() {
 export default function AdminDashboard() {
   const [section, setSection] = useState<Section>("monitor");
   const [kioskSubtab, setKioskSubtab] = useState<KioskSubtab>("keys");
-  const [financeSubtab, setFinanceSubtab] = useState<FinanceSubtab>("transactions");
+  const [financeSubtab, setFinanceSubtab] = useState<FinanceSubtab>("income");
+  // "Show me the transactions behind this day": carries the date range from the income screen to the history.
+  const [historyRange, setHistoryRange] = useState<{ from: string; to: string; kind?: string } | null>(null);
+  // The package list is reloaded after the one-price panel changed a package.
+  const [packagesVersion, setPackagesVersion] = useState(0);
   const [overview, setOverview] = useState<any>({ sessions: [], metrics: {}, traffic: [] });
   const [me, setMe] = useState<MeInfo>(null);
   const [initialLoading, setInitialLoading] = useState(true);
@@ -758,7 +740,6 @@ export default function AdminDashboard() {
   }, []);
   const metrics = overview.metrics;
   const sessions = overview.sessions ?? [];
-  const paid = sessions.filter((session: any) => session.paymentStatus === "success");
 
   const logout = async () => {
     try {
@@ -840,7 +821,7 @@ export default function AdminDashboard() {
 
   const currentSection = sections.find((item) => item.id === section)!;
   // Database-style sections fill the screen and scroll inside their own panel instead of making the whole page long.
-  const fitSection = section === "media" || section === "crm" || section === "finance" || section === "kiosk" || section === "control" || section === "traffic";
+  const fitSection = section === "media" || section === "crm" || section === "finance" || section === "cashier" || section === "kiosk" || section === "control" || section === "traffic";
   const navButton = (item: (typeof sections)[number]) => (
     <button
       key={item.id}
@@ -879,6 +860,7 @@ export default function AdminDashboard() {
           <div className="flex items-center justify-between gap-2 px-1"><span className="text-[10px] font-semibold uppercase tracking-[.16em] text-fg/35">Tampilan</span><AdminThemeToggle /></div>
           <AdminKeyboardToggle showLabel />
           {window.studiodo && <Link href="/" className="flex items-center justify-center gap-2 rounded-xl border border-fg/10 px-3 py-2.5 text-sm font-medium text-fg/60 transition hover:border-accent/40 hover:text-fg"><Icon name="arrow-left" className="h-4 w-4" />Kembali ke Kiosk</Link>}
+          {window.studiodo && !isViewOnlyAdmin() && <button type="button" onClick={async () => { if (!window.confirm("Keluar dari akun pemilik di komputer ini dan buka layar masuk kasir?")) return; await logout(); window.location.hash = "#/kasir"; }} className="flex items-center justify-center gap-2 rounded-xl border border-fg/10 px-3 py-2.5 text-sm font-medium text-fg/60 transition hover:border-accent/40 hover:text-fg"><Icon name="users" className="h-4 w-4" />Serahkan ke kasir</button>}
           {!isViewOnlyAdmin() && <button type="button" onClick={() => setPhoneOpen(true)} data-tour="phone" className="flex w-full items-center justify-center gap-2 rounded-xl border border-fg/10 px-3 py-2.5 text-sm font-medium text-fg/60 transition hover:border-accent/40 hover:text-fg"><Icon name="phone" className="h-4 w-4" />Luncurkan di HP</button>}
           <button type="button" onClick={() => setTour({ mode: "replay", steps: TOUR_STEPS })} className="flex w-full items-center justify-center gap-2 rounded-xl border border-fg/10 px-3 py-2.5 text-sm font-medium text-fg/60 transition hover:border-accent/40 hover:text-fg"><Icon name="sparkles" className="h-4 w-4" />Tur aplikasi</button>
           <button type="button" onClick={logout} className="flex w-full items-center justify-center gap-2 rounded-xl border border-fg/10 px-3 py-2.5 text-sm font-medium text-fg/60 transition hover:border-red-400/50 hover:text-red-500"><Icon name="logout" className="h-4 w-4" />Logout</button>
@@ -972,20 +954,15 @@ export default function AdminDashboard() {
           )}
           {section === "flow" && <KioskFlowSettings />}
           {section === "events" && <EventManager />}
+          {section === "cashier" && <CashierPanel api={ownerApi} role="owner" />}
           {section === "finance" && (
             <div className="flex h-full min-h-0 flex-col gap-3">
-              <div className="grid shrink-0 grid-cols-2 gap-3 lg:grid-cols-4">
-                <CompactStat icon="wallet" label="Revenue" value={money(metrics.revenue ?? 0)} detail={`${metrics.paidSessions ?? 0} transaksi sukses`} />
-                <CompactStat icon="chart" label="Paid conversion" value={`${metrics.totalSessions ? Math.round((metrics.paidSessions / metrics.totalSessions) * 100) : 0}%`} detail={`${metrics.totalSessions ?? 0} total sesi`} />
-                <CompactStat icon="qr" label="QRIS" value={String(paid.filter((item: any) => item.paymentMethod === "qris" || item.paymentMethod === "doku").length)} />
-                <CompactStat icon="ticket" label="Voucher" value={String(paid.filter((item: any) => item.paymentMethod === "voucher").length)} />
-              </div>
               <nav className="flex shrink-0 gap-1 overflow-x-auto rounded-full border border-fg/10 bg-fg/[0.05] p-1" aria-label="Kategori finance">
                 {FINANCE_SUBTABS.map((tab) => (
                   <button
                     key={tab.id}
                     type="button"
-                    onClick={() => setFinanceSubtab(tab.id)}
+                    onClick={() => { setHistoryRange(null); setFinanceSubtab(tab.id); }}
                     className={`flex-1 whitespace-nowrap rounded-full px-4 py-2 text-sm font-semibold transition ${financeSubtab === tab.id ? "bg-accent text-white shadow-md shadow-accent/25" : "text-fg/55 hover:text-fg"}`}
                   >
                     {tab.label}
@@ -993,17 +970,15 @@ export default function AdminDashboard() {
                 ))}
               </nav>
               <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-3">
-                {financeSubtab === "transactions" && <TransactionsPanel sessions={sessions} />}
-                {financeSubtab === "packages" && <PaymentSettings view="packages" />}
-                {financeSubtab === "gateway" && <PaymentSettings view="gateway" />}
-                {financeSubtab === "event" && (
-                  <div className="rounded-3xl border border-fg/10 bg-surface p-8 text-center shadow-glass">
-                    <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-accent/10 text-accent"><Icon name="ticket" className="h-7 w-7" /></span>
-                    <h3 className="mt-4 font-display text-lg font-semibold">Event pindah ke menu sendiri</h3>
-                    <p className="mx-auto mt-1 max-w-md text-sm text-fg/55">Event sekarang diatur per booth, dengan jadwal, kuota, dan dashboard untuk setiap event.</p>
-                    <button type="button" onClick={() => setSection("events")} className="mt-5 rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold text-white">Buka menu Event</button>
+                {financeSubtab === "income" && <DailyIncomePanel api={ownerApi} onOpenTransactions={(range) => { setHistoryRange(range); setFinanceSubtab("transactions"); }} />}
+                {financeSubtab === "transactions" && <TransactionHistory key={historyRange ? `${historyRange.from}:${historyRange.to}` : "all"} api={ownerApi} role="owner" initialDate={historyRange} />}
+                {financeSubtab === "packages" && (
+                  <div className="space-y-3">
+                    <BoothPricePanel onSaved={() => setPackagesVersion((v) => v + 1)} />
+                    <PaymentSettings key={packagesVersion} view="packages" />
                   </div>
                 )}
+                {financeSubtab === "gateway" && <PaymentSettings view="gateway" />}
                 {financeSubtab === "promo" && <VoucherManagement />}
                 {financeSubtab === "withdraw" && <WithdrawalPanel />}
               </div>

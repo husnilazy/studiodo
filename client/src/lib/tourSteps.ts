@@ -7,7 +7,7 @@
 //      Tenant baru melihat semuanya. Tombol "Tur aplikasi" di sidebar memutar ulang semuanya kapan saja.
 //   3. Mengubah teks langkah lama boleh; menghapus langkah juga aman.
 
-export type TourSection = "monitor" | "control" | "gallery" | "kiosk" | "flow" | "finance" | "crm" | "traffic" | "media";
+export type TourSection = "monitor" | "control" | "gallery" | "kiosk" | "flow" | "cashier" | "finance" | "crm" | "traffic" | "media";
 
 export interface TourStep {
   /** Unik dan tetap selamanya. */
@@ -19,7 +19,7 @@ export interface TourStep {
   /** Bagian dashboard yang dibuka otomatis saat langkah ini tampil. */
   section?: TourSection;
   kioskSubtab?: "keys" | "camera" | "printer" | "access";
-  financeSubtab?: "transactions" | "packages" | "gateway" | "event" | "promo" | "withdraw";
+  financeSubtab?: "income" | "transactions" | "packages" | "gateway" | "promo" | "withdraw";
 }
 
 export const TOUR_STEPS: TourStep[] = [
@@ -43,6 +43,8 @@ export const TOUR_STEPS: TourStep[] = [
   { id: "offline-mode", since: "0.1.40", section: "kiosk", kioskSubtab: "printer", title: "Internet putus? Sesi tetap jalan", body: "Foto disimpan di komputer booth lalu dikirim otomatis saat internet kembali. Pembayaran tunai saat offline butuh PIN petugas, jadi atur PIN di Kiosk → Akses operator. Sesi offline tampil sebagai “Offline (cek manual)” di Transaksi. Pengaturannya ada di Kiosk → Printer → Offline Mode." },
   { id: "phone", since: "0.1.40", section: "monitor", title: "Admin di HP", body: "Tombol “Luncurkan di HP” di menu samping membuat QR sekali pakai. Pindai dengan HP dan Admin langsung terbuka tanpa login, lalu HP itu tetap masuk selama 30 hari." },
   { id: "reprint-preview", since: "0.1.41", section: "media", title: "Pratinjau sebelum cetak ulang", body: "Tombol cetak di Database Foto & Video kini membuka pratinjau berkas yang akan dikirim ke printer. Cek kertas dan orientasinya, lalu pilih Print 1×, 2×, atau jumlah sendiri. Cetak ulang memakai setelan printer booth, sama seperti cetak saat sesi." },
+  { id: "cashier", since: "0.1.42", section: "cashier", title: "Menu Kasir", body: "Terima uang cash di sini: jual paket atau buat invoice cash, lalu berikan kode booth ke pelanggan. Tiap booth punya laci kas dan shift sendiri. Buat akun crew di tab “Crew & PIN” supaya staf tidak memakai akun pemilik." },
+  { id: "finance-income", since: "0.1.42", section: "finance", financeSubtab: "income", title: "Penghasilan harian", body: "Uang masuk per hari, per booth, dan per kasir, dengan QRIS dan cash dipisah. Di tab Transaksi, klik satu baris untuk melihat detail dan mencocokkannya dengan DOKU." },
 ];
 
 const seenKey = (tenantId: string) => `studiodo-tour-seen:${tenantId || "-"}`;

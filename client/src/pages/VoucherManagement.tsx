@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
-import { useBoothConfig } from "@/lib/boothConfigStore";
+import BoothScopePicker, { scopeReady, scopeText, type BoothScopeValue } from "@/components/cashier/BoothScopePicker";
+import type { BoothOption } from "@/lib/financeApi";
 import { inputClass, sectionClass, panel } from "@/lib/adminUi";
 import { pushToast } from "@/lib/toastStore";
 import Spinner from "@/components/Spinner";
@@ -22,10 +23,14 @@ const money = (value: number) => `Rp ${Number(value || 0).toLocaleString("id-ID"
 // sekaligus" and "Laporan penggunaan" below are the genuinely new surfaces
 // (see enumerated-finding-pine.md plan for the full reasoning).
 export default function VoucherManagement() {
-  const { config } = useBoothConfig();
+  const [booths, setBooths] = useState<BoothOption[]>([]);
+  useEffect(() => { api.getBooths().then((list) => setBooths((list ?? []).map((b) => ({ id: b.id, label: b.label })))).catch(() => setBooths([])); }, []);
+  const [draftScope, setDraftScope] = useState<BoothScopeValue>({ boothScope: "all", boothIds: [] });
+  const [editScope, setEditScope] = useState<BoothScopeValue>({ boothScope: "all", boothIds: [] });
+  const [bulkScope, setBulkScope] = useState<BoothScopeValue>({ boothScope: "all", boothIds: [] });
 
   // --- Single voucher CRUD (relocated, unchanged) ---------------------------
-  const [view, setView] = useState<"vouchers" | "bulk" | "report" | "cash">("vouchers");
+  const [view, setView] = useState<"vouchers" | "bulk" | "report">("vouchers");
   const [vouchers, setVouchers] = useState<any[]>([]);
   const [voucherDraft, setVoucherDraft] = useState({ code: "", discountType: "percent", discountValue: "10", maxUses: "", startsAt: "", expiresAt: "" });
   const [editingVoucherId, setEditingVoucherId] = useState<string | null>(null);
@@ -37,7 +42,7 @@ export default function VoucherManagement() {
   const createVoucher = async () => {
     if (!voucherDraft.code.trim()) return;
     try {
-      await api.createVoucher({ ...voucherDraft, maxUses: voucherDraft.maxUses || null, active: true });
+      await api.createVoucher({ ...voucherDraft, ...draftScope, maxUses: voucherDraft.maxUses || null, active: true });
       setVoucherDraft({ code: "", discountType: "percent", discountValue: "10", maxUses: "", startsAt: "", expiresAt: "" });
       refreshVouchers();
       pushToast({ type: "success", title: "Voucher dibuat" });
@@ -48,6 +53,7 @@ export default function VoucherManagement() {
 
   const beginVoucherEdit = (voucher: any) => {
     setEditingVoucherId(voucher.id);
+    setEditScope({ boothScope: voucher.boothScope === "selected" ? "selected" : "all", boothIds: (voucher.boothIds ?? []).filter((id: string) => booths.some((b) => b.id === id)) });
     setEditingVoucher({
       code: voucher.code,
       discountType: voucher.discountType,
@@ -61,7 +67,7 @@ export default function VoucherManagement() {
   const saveVoucherEdit = async () => {
     if (!editingVoucherId) return;
     try {
-      await api.updateVoucher(editingVoucherId, { ...editingVoucher, maxUses: editingVoucher.maxUses || null });
+      await api.updateVoucher(editingVoucherId, { ...editingVoucher, ...editScope, maxUses: editingVoucher.maxUses || null });
       setEditingVoucherId(null);
       refreshVouchers();
       pushToast({ type: "success", title: "Perubahan voucher tersimpan" });
@@ -99,79 +105,6 @@ export default function VoucherManagement() {
     }
   };
 
-  // --- Cash invoice generator (relocated, unchanged) ------------------------
-  const [cashPaymentEnabled, setCashPaymentEnabled] = useState(false);
-  useEffect(() => {
-    api.getPaymentConfig().then((result) => { if (result) setCashPaymentEnabled(Boolean(result.cashPaymentEnabled)); }).catch(() => undefined);
-  }, []);
-  const [cashInvoiceDraft, setCashInvoiceDraft] = useState({ amount: "", customerName: "" });
-  const [cashInvoice, setCashInvoice] = useState<any | null>(null);
-  const [cashInvoiceError, setCashInvoiceError] = useState<string | null>(null);
-
-  const generateCashInvoice = async () => {
-    setCashInvoiceError(null);
-    try {
-      const invoice = await api.createCashVoucher({ amount: Number(cashInvoiceDraft.amount), customerName: cashInvoiceDraft.customerName });
-      setCashInvoice(invoice);
-      setCashInvoiceDraft({ amount: "", customerName: "" });
-    } catch (error) {
-      setCashInvoiceError(error instanceof Error ? error.message : "Gagal membuat invoice cash");
-    }
-  };
-
-  const printCashInvoice = async () => {
-    if (!cashInvoice) return;
-    setCashInvoiceError(null);
-    if (window.studiodo?.printImage) {
-      const canvas = document.createElement("canvas");
-      canvas.width = 850;
-      canvas.height = 1417;
-      const ctx = canvas.getContext("2d")!;
-      ctx.fillStyle = "#ffffff";
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.fillStyle = "#111111";
-      ctx.textAlign = "center";
-      ctx.font = "bold 56px sans-serif";
-      ctx.fillText(config.brandName || "STUDIODO", canvas.width / 2, 100);
-      ctx.font = "28px sans-serif";
-      ctx.fillText("Invoice Pembayaran Cash", canvas.width / 2, 150);
-      ctx.textAlign = "left";
-      ctx.font = "26px sans-serif";
-      ctx.fillText(`No: ${cashInvoice.invoiceNumber}`, 60, 230);
-      ctx.fillText(`Customer: ${cashInvoice.customerName || "-"}`, 60, 274);
-      ctx.strokeStyle = "#111111";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(60, 320);
-      ctx.lineTo(canvas.width - 60, 320);
-      ctx.stroke();
-      ctx.font = "bold 40px sans-serif";
-      ctx.fillText(`Total: Rp ${Number(cashInvoice.cashAmount).toLocaleString("id-ID")}`, 60, 380);
-      const boxTop = 440;
-      const boxHeight = 140;
-      ctx.setLineDash([10, 8]);
-      ctx.strokeRect(60, boxTop, canvas.width - 120, boxHeight);
-      ctx.setLineDash([]);
-      ctx.textAlign = "center";
-      ctx.font = "bold 52px monospace";
-      ctx.fillText(cashInvoice.code, canvas.width / 2, boxTop + boxHeight / 2 + 18);
-      ctx.font = "24px sans-serif";
-      ctx.fillText("Berikan kode ini ke customer", canvas.width / 2, boxTop + boxHeight + 60);
-      ctx.fillText("untuk memulai sesi.", canvas.width / 2, boxTop + boxHeight + 94);
-      const dataUrl = canvas.toDataURL("image/jpeg", 0.95);
-      const result = await window.studiodo.printImage({ dataUrl, printerName: config.printerName, copies: 1, pageSize: "receipt" });
-      if (!result.ok) setCashInvoiceError(result.error ?? "Print gagal");
-      return;
-    }
-    const escapeHtml = (value: unknown) => String(value ?? "").replace(/[&<>\"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" }[character] ?? character));
-    const printWindow = window.open("", "studiodo-cash-invoice", "width=420,height=620");
-    if (!printWindow) return;
-    printWindow.document.write(`<html><head><title>${escapeHtml(cashInvoice.invoiceNumber)}</title><style>@page{size:72mm 120mm;margin:0}body{font-family:Arial,sans-serif;width:72mm;margin:0 auto;padding:8mm 4mm;color:#111}h1{text-align:center;font-size:18px;margin:0 0 8px}p{margin:5px 0;font-size:12px}.code{font-size:20px;font-weight:bold;letter-spacing:2px;text-align:center;border:1px dashed #111;padding:10px 4px;margin:14px 0}.total{font-size:16px;font-weight:bold;border-top:1px solid #111;padding-top:8px}</style></head><body><h1>STUDIODO</h1><p style="text-align:center">Invoice Pembayaran Cash</p><p>No: ${escapeHtml(cashInvoice.invoiceNumber)}</p><p>Customer: ${escapeHtml(cashInvoice.customerName || "-")}</p><p class="total">Total: Rp ${Number(cashInvoice.cashAmount).toLocaleString("id-ID")}</p><div class="code">${escapeHtml(cashInvoice.code)}</div><p style="text-align:center">Berikan kode ini ke customer untuk memulai sesi.</p></body></html>`);
-    printWindow.document.close();
-    printWindow.focus();
-    printWindow.print();
-  };
-
   // --- Bulk generation (new) -------------------------------------------------
   const [bulkDraft, setBulkDraft] = useState({ count: "10", codePrefix: "PROMO", discountType: "percent", discountValue: "10", maxUses: "1", startsAt: "", expiresAt: "" });
   const [bulkGenerating, setBulkGenerating] = useState(false);
@@ -183,7 +116,7 @@ export default function VoucherManagement() {
     setBulkGenerating(true);
     setBulkResult(null);
     try {
-      const result = await api.createVouchersBulk({ ...bulkDraft, count, maxUses: bulkDraft.maxUses || null });
+      const result = await api.createVouchersBulk({ ...bulkDraft, ...bulkScope, count, maxUses: bulkDraft.maxUses || null });
       const codes = result?.codes ?? [];
       setBulkResult(codes);
       refreshVouchers();
@@ -233,7 +166,9 @@ export default function VoucherManagement() {
   };
   useEffect(() => { loadReport(0); }, []);
 
-  const tabs = [{ id: "vouchers", label: `Voucher (${vouchers.length})` }, { id: "bulk", label: "Buat banyak" }, { id: "report", label: "Laporan" }, ...(cashPaymentEnabled ? [{ id: "cash", label: "Invoice Cash" }] : [])] as { id: "vouchers" | "bulk" | "report" | "cash"; label: string }[];
+  // Cash invoices live in the Kasir menu; their one-use codes are not promotions, so they are not listed here.
+  const promoVouchers = vouchers.filter((v) => v.voucherType !== "cash");
+  const tabs = [{ id: "vouchers", label: `Voucher (${promoVouchers.length})` }, { id: "bulk", label: "Buat banyak" }, { id: "report", label: "Laporan" }] as { id: "vouchers" | "bulk" | "report"; label: string }[];
 
   return (
     <div className="flex flex-col items-stretch gap-4">
@@ -248,7 +183,7 @@ export default function VoucherManagement() {
             <h2 className="font-display text-xl font-semibold">Voucher & Diskon</h2>
             <p className="mt-1 text-sm text-[var(--kiosk-muted)]">Kelola kode, nilai diskon, kuota, periode aktif, dan penggunaan.</p>
           </div>
-          <span className="rounded-full border border-accent/30 px-3 py-1 text-xs text-accent">{vouchers.length} voucher</span>
+          <span className="rounded-full border border-accent/30 px-3 py-1 text-xs text-accent">{promoVouchers.length} voucher</span>
         </div>
         <details className="group mt-5 rounded-2xl border border-accent/20 bg-accent/[0.04] p-4">
           <summary className="cursor-pointer list-none text-xs font-semibold uppercase tracking-[0.16em] text-accent">+ Buat voucher baru <span className="ml-1 normal-case tracking-normal text-fg/40 group-open:hidden">(klik untuk membuka form)</span></summary>
@@ -260,10 +195,11 @@ export default function VoucherManagement() {
             <Field label="Mulai aktif"><input className={inputClass} type="datetime-local" value={voucherDraft.startsAt} onChange={(e) => setVoucherDraft({ ...voucherDraft, startsAt: e.target.value })} /></Field>
             <Field label="Berakhir"><input className={inputClass} type="datetime-local" value={voucherDraft.expiresAt} onChange={(e) => setVoucherDraft({ ...voucherDraft, expiresAt: e.target.value })} /></Field>
           </div>
-          <button onClick={createVoucher} disabled={!voucherDraft.code.trim()} className="mt-4 rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40">+ Tambah voucher</button>
+          <div className="mt-3"><BoothScopePicker booths={booths} value={draftScope} onChange={setDraftScope} /></div>
+          <button onClick={createVoucher} disabled={!voucherDraft.code.trim() || !scopeReady(draftScope)} className="mt-4 rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40">+ Tambah voucher</button>
         </details>
         <div className="mt-5 grid gap-3 md:grid-cols-2">
-          {vouchers.map((voucher) => (
+          {promoVouchers.map((voucher) => (
             <div key={voucher.id} className="rounded-2xl border border-fg/10 bg-fg/5 p-4">
               {editingVoucherId === voucher.id ? (
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -273,10 +209,11 @@ export default function VoucherManagement() {
                   <Field label="Kuota"><input className={inputClass} type="number" placeholder="Tanpa batas" value={editingVoucher.maxUses ?? ""} onChange={(e) => setEditingVoucher({ ...editingVoucher, maxUses: e.target.value })} /></Field>
                   <Field label="Mulai aktif"><input className={inputClass} type="datetime-local" value={editingVoucher.startsAt ?? ""} onChange={(e) => setEditingVoucher({ ...editingVoucher, startsAt: e.target.value })} /></Field>
                   <Field label="Berakhir"><input className={inputClass} type="datetime-local" value={editingVoucher.expiresAt ?? ""} onChange={(e) => setEditingVoucher({ ...editingVoucher, expiresAt: e.target.value })} /></Field>
-                  <div className="flex gap-2 sm:col-span-2"><button onClick={saveVoucherEdit} className="rounded-xl bg-accent px-4 py-2 text-xs font-semibold">Simpan perubahan</button><button onClick={() => setEditingVoucherId(null)} className="rounded-xl border border-fg/15 px-4 py-2 text-xs">Batal</button></div>
+                  <div className="sm:col-span-2"><BoothScopePicker booths={booths} value={editScope} onChange={setEditScope} /></div>
+                  <div className="flex gap-2 sm:col-span-2"><button onClick={saveVoucherEdit} disabled={!scopeReady(editScope)} className="rounded-xl bg-accent px-4 py-2 text-xs font-semibold disabled:opacity-40">Simpan perubahan</button><button onClick={() => setEditingVoucherId(null)} className="rounded-xl border border-fg/15 px-4 py-2 text-xs">Batal</button></div>
                 </div>
               ) : <div className="flex items-start justify-between gap-3">
-                <div><p className="font-semibold tracking-[0.16em] text-accent">{voucher.code}</p><p className="mt-1 text-lg font-semibold">{voucher.discountType === "percent" ? `${voucher.discountValue}%` : voucher.discountType === "free" ? "Gratis" : `Rp ${Number(voucher.discountValue).toLocaleString("id-ID")}`}</p><p className="mt-1 text-xs text-fg/45">Dipakai {voucher.usedCount}{voucher.maxUses === null ? " · Tanpa batas" : ` dari ${voucher.maxUses}`} · {voucher.startsAt ? new Date(voucher.startsAt).toLocaleDateString("id-ID") : "Mulai sekarang"}</p></div>
+                <div><p className="font-semibold tracking-[0.16em] text-accent">{voucher.code}</p><p className="mt-1 text-lg font-semibold">{voucher.discountType === "percent" ? `${voucher.discountValue}%` : voucher.discountType === "free" ? "Gratis" : `Rp ${Number(voucher.discountValue).toLocaleString("id-ID")}`}</p><p className="mt-1 text-xs text-fg/45">Dipakai {voucher.usedCount}{voucher.maxUses === null ? " · Tanpa batas" : ` dari ${voucher.maxUses}`} · {voucher.startsAt ? new Date(voucher.startsAt).toLocaleDateString("id-ID") : "Mulai sekarang"}</p><p className={`mt-1 text-xs font-medium ${voucher.boothScope === "selected" ? "text-amber-600" : "text-fg/45"}`}>Berlaku di: {scopeText(voucher.boothScope, voucher.boothIds, booths)}</p></div>
                 <span className={`rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider ${voucher.active ? "bg-emerald-400/15 text-emerald-200" : "bg-fg/10 text-fg/50"}`}>{voucher.active ? "Aktif" : "Nonaktif"}</span>
               </div>}
               <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-fg/10 pt-3">
@@ -286,7 +223,7 @@ export default function VoucherManagement() {
               </div>
             </div>
           ))}
-          {vouchers.length === 0 && <p className="text-sm text-fg/40">Belum ada voucher. Buat promo pertama untuk customer.</p>}
+          {promoVouchers.length === 0 && <p className="text-sm text-fg/40">Belum ada voucher. Buat promo pertama untuk customer.</p>}
         </div>
       </section>
       )}
@@ -305,7 +242,8 @@ export default function VoucherManagement() {
           <Field label="Mulai aktif"><input className={inputClass} type="datetime-local" value={bulkDraft.startsAt} onChange={(e) => setBulkDraft({ ...bulkDraft, startsAt: e.target.value })} /></Field>
           <Field label="Berakhir"><input className={inputClass} type="datetime-local" value={bulkDraft.expiresAt} onChange={(e) => setBulkDraft({ ...bulkDraft, expiresAt: e.target.value })} /></Field>
         </div>
-        <button onClick={generateBulkVouchers} disabled={bulkGenerating || !Number(bulkDraft.count)} className="mt-4 flex items-center gap-2 rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40">
+        <div className="mt-3"><BoothScopePicker booths={booths} value={bulkScope} onChange={setBulkScope} /></div>
+        <button onClick={generateBulkVouchers} disabled={bulkGenerating || !Number(bulkDraft.count) || !scopeReady(bulkScope)} className="mt-4 flex items-center gap-2 rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40">
           {bulkGenerating && <Spinner size="sm" />}
           {bulkGenerating ? "Membuat…" : "Generate voucher"}
         </button>
@@ -337,12 +275,13 @@ export default function VoucherManagement() {
         </div>
         <div className="mt-5 overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <thead className="text-fg/45"><tr><th className="p-3">Waktu</th><th className="p-3">Kode</th><th className="p-3">Tujuan</th><th className="p-3">Diskon</th><th className="p-3">Dibayar</th></tr></thead>
+            <thead className="text-fg/45"><tr><th className="p-3">Waktu</th><th className="p-3">Kode</th><th className="p-3">Booth</th><th className="p-3">Tujuan</th><th className="p-3">Diskon</th><th className="p-3">Dibayar</th></tr></thead>
             <tbody>
               {(report?.items ?? []).map((item) => (
                 <tr key={item.id} className="border-t border-fg/10">
                   <td className="p-3 text-fg/60">{new Date(item.redeemedAt).toLocaleString("id-ID")}</td>
                   <td className="p-3 font-semibold text-accent">{item.code}</td>
+                  <td className="p-3 text-fg/60">{item.boothLabel ?? "-"}</td>
                   <td className="p-3">{item.redemptionPurpose === "additional_print" ? "Print tambahan" : "Sesi"}</td>
                   <td className="p-3">{money(Number(item.discountAmount))}</td>
                   <td className="p-3">{money(Number(item.finalAmount))}</td>
@@ -363,20 +302,6 @@ export default function VoucherManagement() {
       </section>
       )}
 
-      {view === "cash" && cashPaymentEnabled && (
-        <section className={sectionClass}>
-          <p className="eyebrow">PROMO CONTROL</p>
-          <h2 className="font-display text-xl font-semibold">Invoice Cash</h2>
-          <p className="mt-1 text-xs text-fg/45">Admin menerima uang cash, lalu membuat invoice dan kode sekali pakai.</p>
-          <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_1fr_auto]">
-            <Field label="Nominal diterima"><input className={inputClass} type="number" min={1} placeholder="50000" value={cashInvoiceDraft.amount} onChange={(event) => setCashInvoiceDraft({ ...cashInvoiceDraft, amount: event.target.value })} /></Field>
-            <Field label="Nama customer (opsional)"><input className={inputClass} placeholder="Nama customer" value={cashInvoiceDraft.customerName} onChange={(event) => setCashInvoiceDraft({ ...cashInvoiceDraft, customerName: event.target.value })} /></Field>
-            <button type="button" onClick={generateCashInvoice} disabled={!cashInvoiceDraft.amount} className="mt-1 self-end rounded-xl bg-accent px-4 py-2 text-sm font-semibold disabled:opacity-40">Generate invoice</button>
-          </div>
-          {cashInvoiceError && <p className="mt-3 text-xs text-red-300">{cashInvoiceError}</p>}
-          {cashInvoice && <div className="mt-4 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-emerald-300/20 bg-emerald-300/5 p-4"><div><p className="text-xs text-fg/45">{cashInvoice.invoiceNumber}</p><p className="mt-1 text-2xl font-bold tracking-[0.16em] text-emerald-200">{cashInvoice.code}</p><p className="mt-1 text-sm">Rp {Number(cashInvoice.cashAmount).toLocaleString("id-ID")} · {cashInvoice.customerName || "Tanpa nama"}</p></div><button type="button" onClick={printCashInvoice} className="rounded-xl border border-fg/20 px-4 py-2 text-sm hover:border-accent">Print struk kecil</button></div>}
-        </section>
-      )}
     </div>
   );
 }

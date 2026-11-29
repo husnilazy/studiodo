@@ -665,7 +665,7 @@ export default function PaymentSettings({ view = "all" }: { view?: "all" | "pack
         )}
         <div className="mt-6 border-t border-fg/10 pt-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div><h3 className="font-display text-lg font-semibold">Pembayaran Cash</h3><p className="mt-1 text-xs text-fg/45">Aktifkan untuk membuka form invoice cash di Finance → Promosi.</p></div>
+            <div><h3 className="font-display text-lg font-semibold">Pembayaran Cash</h3><p className="mt-1 text-xs text-fg/45">Aktifkan supaya layar bayar kiosk menerima kode cash. Terima uangnya di menu Kasir.</p></div>
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={paymentStatus.cashPaymentEnabled} onChange={(event) => toggleCashPayment(event.target.checked)} /> Aktifkan cash {cashPaymentSaved && <span className="text-emerald-300">Tersimpan</span>}</label>
           </div>
         </div>

@@ -16,6 +16,7 @@ import AdminDashboard from "@/pages/AdminDashboard";
 import FrameManagement from "@/pages/FrameManagement";
 import AdminAuthGate from "@/components/AdminAuthGate";
 import KioskPairing from "@/pages/KioskPairing";
+import CrewCashier from "@/pages/CrewCashier";
 import PhoneEntry from "@/pages/PhoneEntry";
 import SuperadminDashboard from "@/pages/SuperadminDashboard";
 import ScreenBuilder from "@/pages/ScreenBuilder";
@@ -46,7 +47,7 @@ function GlobalIdleTimer() {
 
   useEffect(() => {
     // Jangan aktifkan idle timer di halaman ini
-    const isSafeRoute = location === "/" || location.startsWith("/admin") || location.startsWith("/superadmin") || location.startsWith("/share") || location.startsWith("/hp/") || location === "/hasil";
+    const isSafeRoute = location === "/" || location.startsWith("/admin") || location === "/kasir" || location.startsWith("/superadmin") || location.startsWith("/share") || location.startsWith("/hp/") || location === "/hasil";
     // Sesi foto sudah lunas dibayar sebelum sampai di sini — 3 menit terlalu ketat untuk layar ini (customer
     // mungkin sedang pose, ganti filter, atau kamera butuh waktu nyambung) dan diam-diam membuang sesi yang
     // SUDAH DIBAYAR kalau timer ini kena. Kasih waktu lebih longgar di sini saja, bukan dihilangkan total.
@@ -116,7 +117,7 @@ function AnimatedRoutes() {
   // A leftover `filter: blur(0px)` makes this wrapper the containing block of every position:fixed element inside it, so dashboard
   // modals, drawers and the Ctrl+K palette would centre and clip inside the page area instead of the window. The dashboards
   // therefore animate opacity/position only; the customer-facing kiosk screens keep the soft blur.
-  const dashboard = location.startsWith("/admin") || location.startsWith("/superadmin");
+  const dashboard = location.startsWith("/admin") || location === "/kasir" || location.startsWith("/superadmin");
   return (
     <AnimatePresence mode="wait">
       <motion.div
@@ -144,6 +145,7 @@ function AnimatedRoutes() {
           <Route path="/admin/ui-builder/:screen?">{(params) => { const screen: DesignScreen = params.screen && Object.prototype.hasOwnProperty.call(SCREEN_SPECS, params.screen) ? (params.screen as DesignScreen) : "idle"; return <AdminAuthGate><ScreenDesigner key={screen} screen={screen} /></AdminAuthGate>; }}</Route>
           <Route path="/admin/screen-builder/:screenKey">{(params) => <AdminAuthGate><ScreenBuilder screenKey={params.screenKey} /></AdminAuthGate>}</Route>
           <Route path="/__builder/:screenKey">{(params) => (IS_KIOSK_PREVIEW ? <BuilderFrame screenKey={params.screenKey} /> : null)}</Route>
+          <Route path="/kasir" component={CrewCashier} />
           <Route path="/superadmin" component={SuperadminDashboard} />
           <Route path="/hp/:code">{(params) => <PhoneEntry code={params.code} />}</Route>
           <Route path="/share/:id">{(params) => <ShareGallery id={params.id} />}</Route>
@@ -176,7 +178,7 @@ export default function App() {
   // see the banner/renew, and existing public share links shouldn't break): admin
   // logs in with its own tenant credentials, superadmin is a separate platform-wide
   // login, and the public share page is opened by customers, not the kiosk.
-  const isExemptRoute = IS_KIOSK_PREVIEW || location.startsWith("/admin") || location.startsWith("/superadmin") || location.startsWith("/share") || location.startsWith("/hp/");
+  const isExemptRoute = IS_KIOSK_PREVIEW || location.startsWith("/admin") || location === "/kasir" || location.startsWith("/superadmin") || location.startsWith("/share") || location.startsWith("/hp/");
   const needsPairing = !paired && !isExemptRoute;
   const subscriptionLocked = locked && !isExemptRoute;
   const isDeviceMismatched = deviceMismatch && !isExemptRoute;

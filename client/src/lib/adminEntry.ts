@@ -12,7 +12,7 @@ export const OPERATOR_REQUEST_EVENT = "studiodo-operator-request";
 
 const CORNER_PX = 96;
 const TAP_WINDOW_MS = 3000;
-const PUBLIC_ROUTES = ["#/admin", "#/superadmin", "#/share"];
+const PUBLIC_ROUTES = ["#/admin", "#/kasir", "#/superadmin", "#/share"];
 
 export function openAdminFromKiosk() {
   const open = window.studiodo?.openAdmin;

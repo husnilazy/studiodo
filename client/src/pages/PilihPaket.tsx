@@ -25,25 +25,28 @@ function formatIDR(v: string | number) {
 export interface PrintOption { enabled: boolean; label: string; price: number; max: number }
 type ChooseFn = (pkg: Package, extras: string[], printQty: number) => void;
 
-/** "Tambah print" pop-up: slides up from the bottom after a package is picked, so the cards themselves stay clean. */
-function PrintSheet({ pkg, option, onCancel, onConfirm }: { pkg: Package; option: PrintOption; onCancel: () => void; onConfirm: (qty: number) => void }) {
+/**
+ * "Tambah print": a pop-up after a package is picked, or — with one price for the whole booth (`asPage`) — the only thing the
+ * customer sees, standing where the package list would be.
+ */
+function PrintSheet({ pkg, option, onCancel, onConfirm, asPage = false }: { pkg: Package; option: PrintOption; onCancel: () => void; onConfirm: (qty: number) => void; asPage?: boolean }) {
   const [qty, setQty] = useState(0);
   const total = Number(pkg.price) + qty * option.price;
   const btn = "flex h-14 w-14 items-center justify-center rounded-full border-2 border-fg/15 bg-canvas text-2xl font-bold transition active:scale-90 disabled:opacity-35";
   const quick = Array.from({ length: Math.min(option.max, 5) }, (_, i) => i + 1);
   return (
-    <motion.div className="fixed inset-0 z-[60] flex items-end justify-center" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }} role="dialog" aria-modal="true" aria-label={option.label || "Tambah print"}>
-      <button type="button" aria-label="Tutup" onClick={onCancel} className="absolute inset-0 bg-black/50 backdrop-blur-sm" />
+    <motion.div className={asPage ? "flex w-full justify-center" : "fixed inset-0 z-[60] flex items-end justify-center"} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }} {...(asPage ? {} : { role: "dialog", "aria-modal": true })} aria-label={option.label || "Tambah print"}>
+      {!asPage && <button type="button" aria-label="Tutup" onClick={onCancel} className="absolute inset-0 bg-black/50 backdrop-blur-sm" />}
       <motion.div
-        initial={{ y: "100%" }}
+        initial={asPage ? { y: 24 } : { y: "100%" }}
         animate={{ y: 0 }}
-        exit={{ y: "100%" }}
+        exit={asPage ? { y: 0 } : { y: "100%" }}
         transition={{ type: "spring", damping: 30, stiffness: 320 }}
-        className="glass-solid relative w-full max-w-[40rem] rounded-t-[2rem] px-6 pb-6 pt-3 shadow-2xl md:px-8"
+        className={`glass-solid relative w-full max-w-[40rem] px-6 pb-6 pt-3 shadow-2xl md:px-8 ${asPage ? "rounded-[2rem]" : "rounded-t-[2rem]"}`}
         style={{ background: "var(--kiosk-surface, #fff)" }}
       >
-        <div className="mx-auto mb-3 h-1.5 w-12 rounded-full bg-fg/20" />
-        <div className="flex items-start justify-between gap-4">
+        {!asPage && <div className="mx-auto mb-3 h-1.5 w-12 rounded-full bg-fg/20" />}
+        <div className={`flex items-start justify-between gap-4 ${asPage ? "pt-3" : ""}`}>
           <div className="min-w-0">
             <h3 className="font-display text-2xl font-semibold tracking-tight">Mau cetak lebih banyak?</h3>
             <p className="mt-1 inline-flex items-center gap-2 rounded-full bg-accent/12 px-3 py-1 text-sm font-semibold text-accent">
@@ -52,7 +55,9 @@ function PrintSheet({ pkg, option, onCancel, onConfirm }: { pkg: Package; option
             </p>
             <p className="mt-1.5 text-sm text-muted">Print tambahan {formatIDR(option.price)} per lembar{pkg.paperItems?.length ? ` ${paperShortLabel(pkg.paperItems[0].size)}` : ""} · maks {option.max}</p>
           </div>
-          <button type="button" onClick={onCancel} aria-label="Batal" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-fg/10 text-lg font-bold">✕</button>
+          {asPage
+            ? <p className="shrink-0 text-right font-display text-3xl font-semibold tracking-tight text-accent">{Number(pkg.price) === 0 ? "Gratis" : formatIDR(pkg.price)}</p>
+            : <button type="button" onClick={onCancel} aria-label="Batal" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-fg/10 text-lg font-bold">✕</button>}
         </div>
 
         <div className="mt-5 flex items-center justify-center gap-6">
@@ -252,7 +257,10 @@ export default function PilihPaket() {
   const [loading, setLoading] = useState(true);
   const { selectedPackage, setPackage, setSelectedExtras } = useKioskSession();
   const [printOption, setPrintOption] = useState<PrintOption | null>(null);
-  useEffect(() => { api.getPrintingConfig().then((result) => setPrintOption(result ?? null)).catch(() => setPrintOption(null)); }, []);
+  const [printLoaded, setPrintLoaded] = useState(false);
+  useEffect(() => { api.getPrintingConfig().then((result) => setPrintOption(result ?? null)).catch(() => setPrintOption(null)).finally(() => setPrintLoaded(true)); }, []);
+  // True when the customer came BACK here from a later step (a choice was already made when this screen opened).
+  const [cameBack] = useState(() => Boolean(useKioskSession.getState().selectedPackage));
   const boothConfig = useBoothConfig((state) => state.config);
   const offlineModeEnabled = boothConfig.offlineModeEnabled;
   const eventActive = isEventActive(boothConfig);
@@ -338,8 +346,20 @@ export default function PilihPaket() {
       chosen.push({ id: "print-qty", name: `${printOption.label || "Tambah print"} ×${qty}`, price: qty * printOption.price, qty });
     }
     setSelectedExtras(chosen);
+    // A server session created for an earlier choice carries the earlier total: the payment screen must make a new one.
+    const current = useKioskSession.getState();
+    if (current.sessionId && !current.paymentDone) useKioskSession.setState({ sessionId: null });
     navigate(getNextRoute("packages", boothConfig.kioskFlow));
   };
+
+  // One price for the booth: no package list at all. With extra prints on sale the customer lands straight on "how many prints";
+  // without them there is nothing to ask, so go on to the next step (but not again when they come back, which would trap them).
+  const onePriceActive = !eventActive && !!singlePackage && !positionable?.editMode;
+  const printsOnSale = Boolean(printOption?.enabled && printOption.max >= 1);
+  const skipAhead = onePriceActive && !loading && printLoaded && printOption !== null && !printsOnSale && !cameBack;
+  useEffect(() => {
+    if (skipAhead && singlePackage) choose(singlePackage, [], 0);
+  }, [skipAhead, singlePackage?.id]);
 
   /** Event banner, loading / empty / offline notices and the packages, used by the built-in and the free layout. */
   const packageList = (layout: typeof packageLayout, skin?: CardSkin, columns?: number) => (
@@ -410,6 +430,18 @@ export default function PilihPaket() {
   );
 
   const back = () => navigate(getPreviousRoute("packages", boothConfig.kioskFlow));
+
+  if (onePriceActive && singlePackage && (printsOnSale || skipAhead || !printLoaded)) {
+    return (
+      <KioskPage step="packages">
+        <ScreenTitle title={singlePackage.name} />
+        {printsOnSale && printOption
+          ? <PrintSheet asPage pkg={singlePackage} option={printOption} onCancel={back} onConfirm={(qty) => choose(singlePackage, [], qty)} />
+          : <div className="flex items-center gap-3 text-muted"><Spinner /><span>Menyiapkan…</span></div>}
+        <BackButton onClick={back} label="Kembali ke awal" />
+      </KioskPage>
+    );
+  }
 
   // The tenant's own layout (UI Builder). The old screen builder's canvas keeps showing the built-in screen it edits.
   const design = boothConfig.packagesDesign;
