@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import PrintVoucherReceipt from "@/components/PrintVoucherReceipt";
 import { ApiError } from "@/lib/api";
 import { rupiah } from "@/lib/crmFormat";
 import { customFrameApi, type CashierCatalog, type CashierOrder, type ManagedCustomFrame } from "@/lib/customFrameApi";
@@ -93,8 +94,9 @@ export default function SellCustomFrame({ frame, onClose }: { frame: ManagedCust
             <p className="mt-1 select-all font-mono text-3xl font-bold tracking-wider">{order.kioskVoucherCode}</p>
             <p className="mt-3 text-sm text-fg/65">Total {rupiah(order.total)}{order.changeGiven ? ` · kembalian ${rupiah(order.changeGiven)}` : ""}</p>
             <p className="mt-3 text-xs leading-relaxed text-fg/55">Berikan kode ini ke pelanggan. Di kiosk, masukkan di layar pembayaran: sesi langsung memakai frame “{frame.name}”. Kode hanya bisa dipakai satu kali.</p>
+            <PrintVoucherReceipt order={order} shop={{ cashierName: catalog?.shift?.cashierName ?? "", header: catalog?.settings?.receiptHeader ?? "", footer: catalog?.settings?.receiptFooter ?? "", frameName: frame.name }} />
             {error && <p role="alert" className="mt-3 text-sm text-red-500">{error}</p>}
-            <div className="mt-5 grid grid-cols-2 gap-2">
+            <div className="mt-4 grid grid-cols-2 gap-2">
               <button type="button" onClick={() => void copy()} className={PRIMARY}>{copied ? "Tersalin" : "Salin kode"}</button>
               <button type="button" onClick={onClose} className={QUIET}>Selesai</button>
             </div>

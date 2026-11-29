@@ -1,5 +1,6 @@
 import { request } from "./api";
 import type { orderBody } from "./customFrameSale";
+import type { ReceiptOrder } from "./voucherReceipt";
 
 /** Templates in this category are made for one customer (see server/lib/pos.ts): hidden from the kiosk picker, sold by voucher. */
 export const CUSTOM_FRAME_CATEGORY = "__custom";
@@ -19,15 +20,10 @@ export interface ManagedCustomFrame {
 export interface CashierCatalog {
   packages: { id: string; name: string; price: number; photoCount: number }[];
   shift: { id: string; cashierName: string; openedAt: string } | null;
+  settings?: { receiptHeader: string; receiptFooter: string };
 }
 
-export interface CashierOrder {
-  orderNumber: string;
-  total: number;
-  changeGiven: number | null;
-  paymentMethod: string;
-  kioskVoucherCode: string | null;
-}
+export type CashierOrder = ReceiptOrder;
 
 export const customFrameApi = {
   list: async () => ((await request<ManagedCustomFrame[]>("/frames/manage")) ?? []).filter((f) => f.category === CUSTOM_FRAME_CATEGORY),

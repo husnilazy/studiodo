@@ -297,8 +297,7 @@ export default function AdminPlaceholder() {
         </nav>
         <p className="-mt-2 px-1 text-sm text-fg/50">{activeTab.hint}</p>
 
-        <AnimatePresence mode="wait" initial={false}>
-          <motion.div key={tab} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.16 }} className="space-y-5">
+          <div key={tab} className="view-in space-y-5">
             {tab === "style" && (
               <>
                 <Card title="Gaya kiosk" description="Satu pilihan yang mengubah seluruh tampilan, dari layar awal sampai hasil: bentuk panel, tombol, huruf, dan tata letak. Lihat hasilnya langsung di pratinjau.">
@@ -568,8 +567,7 @@ export default function AdminPlaceholder() {
                 </div>
               </Card>
             )}
-          </motion.div>
-        </AnimatePresence>
+          </div>
       </div>
 
       <div className="min-h-0 lg:overflow-y-auto lg:overscroll-contain lg:pb-3"><KioskPreviewFrame focusStage={tab === "theme" ? themeStage : activeTab.stage} stickyTop={0} /></div>

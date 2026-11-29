@@ -183,7 +183,7 @@ export default function TrendChart({ data, showRevenue = true }: { data: TrendPo
               </g>
             );
           })}
-          <AnimatePresence mode="wait">
+          <AnimatePresence>
             <motion.g key={`${metric}-${range}`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.25 }}>
               <motion.path d={areaPath} fill={`url(#${gradientId})`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.9, delay: 0.2 }} />
               <motion.path d={linePath} fill="none" stroke="var(--accent)" strokeWidth={2.75} strokeLinecap="round" strokeLinejoin="round" initial={{ pathLength: 0 }} animate={{ pathLength: 1 }} transition={{ duration: 0.9, ease: [0.22, 1, 0.36, 1] }} />

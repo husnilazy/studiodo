@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { pushConfigNow, syncBoothConfigFromServer } from "@/lib/boothConfigStore";
 import { Link } from "wouter";
-import { AnimatePresence, motion } from "framer-motion";
 import { api } from "@/lib/api";
 import { isViewOnlyAdmin, setAdminToken } from "@/lib/api";
 import { useBoothConfig } from "@/lib/boothConfigStore";
@@ -931,15 +930,7 @@ export default function AdminDashboard() {
             ))}
           </nav>
           {initialLoading ? <OverviewSkeleton /> : (
-          <AnimatePresence mode="wait">
-            <motion.div
-              className={fitSection ? "min-h-0 flex-1" : undefined}
-              key={section}
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.18 }}
-            >
+            <div className={`view-in ${fitSection ? "min-h-0 flex-1" : ""}`} key={section}>
           {section === "monitor" && (
             <>
               <SetupGuideCard onOpenKeys={() => { setSection("kiosk"); setKioskSubtab("keys"); }} />
@@ -1013,8 +1004,7 @@ export default function AdminDashboard() {
           {section === "crm" && <CrmPanel />}
           {section === "traffic" && <TrafficMonitor sessions={sessions} traffic={overview.traffic} metrics={metrics} />}
           {section === "media" && <MediaLibrary sessions={sessions} metrics={metrics} downloadAsset={downloadAsset} printAsset={printAsset} downloadingKeys={downloadingKeys} />}
-            </motion.div>
-          </AnimatePresence>
+            </div>
           )}
         </div>
       </main>

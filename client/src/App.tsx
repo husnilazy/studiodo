@@ -23,7 +23,6 @@ import ScreenBuilder from "@/pages/ScreenBuilder";
 import ScreenDesigner from "@/pages/ScreenDesigner";
 import { SCREEN_SPECS, type DesignScreen } from "../../server/lib/screenDesign";
 import BuilderFrame from "@/pages/BuilderFrame";
-import { AnimatePresence, motion } from "framer-motion";
 import { useEffect, useRef, useState } from "react";
 import { useKioskSession } from "@/lib/sessionStore";
 import { clearKioskPairing, getDeviceToken, getHardwareDeviceId, isKioskPaired, setBoundDeviceId, setDeviceToken } from "@/lib/apiConfig";
@@ -119,15 +118,9 @@ function AnimatedRoutes() {
   // therefore animate opacity/position only; the customer-facing kiosk screens keep the soft blur.
   const dashboard = location.startsWith("/admin") || location.startsWith("/superadmin");
   return (
-    <AnimatePresence mode="wait">
-      <motion.div
-        key={location}
-        className="h-full w-full"
-        initial={dashboard ? { opacity: 0, y: 10 } : { opacity: 0, y: 10, filter: "blur(3px)" }}
-        animate={dashboard ? { opacity: 1, y: 0 } : { opacity: 1, y: 0, filter: "blur(0px)" }}
-        exit={dashboard ? { opacity: 0, y: -8 } : { opacity: 0, y: -8, filter: "blur(3px)" }}
-        transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-      >
+    // Enter animation in CSS only. An exit-then-enter wrapper (AnimatePresence mode "wait") stalled on quick navigation and left
+    // the new page fully transparent: a blank screen until the next click. See lib/pageTransitions.test.ts.
+      <div key={location} className={`h-full w-full ${dashboard ? "view-in" : "view-in-soft"}`}>
         <Switch>
           <Route path="/" component={Idle} />
           <Route path="/tutorial" component={Tutorial} />
@@ -153,8 +146,7 @@ function AnimatedRoutes() {
             <div className="flex h-full items-center justify-center text-muted">Halaman tidak ditemukan</div>
           </Route>
         </Switch>
-      </motion.div>
-    </AnimatePresence>
+      </div>
   );
 }
 
