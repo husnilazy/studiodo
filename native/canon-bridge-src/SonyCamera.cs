@@ -53,11 +53,52 @@ public sealed class SonyCamera : ICameraBackend
     private readonly Dictionary<string, Dictionary<string, ulong>> _labelMaps = new();
 
     public string Engine => "sony";
-    public string State => _connected ? "ready" : "none";
+    // Mode istirahat: saat kiosk kembali ke layar awal, sesi SDK ditutup supaya sensor/kamera boleh tidur
+    // (kamera mengikuti pengaturan Power Save-nya sendiri). Sesi dibuka lagi otomatis saat dibutuhkan.
+    // SONY_REST=0 mematikan perilaku ini (sesi tetap terbuka seperti sebelumnya).
+    private volatile bool _resting;
+    private static readonly bool RestEnabled = Environment.GetEnvironmentVariable("SONY_REST") != "0";
+    public string State => _connected ? "ready" : _resting ? "resting" : "none";
 
-    public Task<bool> PrepareAsync(TimeSpan hold) => StartLiveAsync(TimeSpan.FromSeconds(8));
-    public Task StandbyAsync() => StopLiveAsync();
-    public bool Connected => _connected;
+    public async Task<bool> PrepareAsync(TimeSpan hold)
+    {
+        if (!await WakeAsync()) return false;
+        return await StartLiveAsync(TimeSpan.FromSeconds(8));
+    }
+
+    public Task StandbyAsync() => Run(() =>
+    {
+        _liveWanted = false;
+        _liveFrame = null;
+        if (_connected && RestEnabled)
+        {
+            Console.WriteLine("[canon-bridge] Sony masuk mode istirahat (sesi ditutup)");
+            sony_disconnect();
+            _connected = false;
+            _resting = true;
+        }
+        return 0;
+    });
+
+    // Buka kembali sesi bila sedang istirahat. Dipanggil sebelum foto / live view / properti.
+    private async Task<bool> WakeAsync()
+    {
+        if (!_resting) return _connected;
+        return await Run(() =>
+        {
+            if (!_resting) return _connected;
+            _resting = false;
+            for (var attempt = 0; attempt < 8 && !_connected; attempt++)
+            {
+                TryConnect();
+                if (!_connected) Thread.Sleep(600);
+            }
+            if (_connected) Console.WriteLine("[canon-bridge] Sony bangun dari mode istirahat");
+            return _connected;
+        });
+    }
+
+    public bool Connected => _connected || _resting;
     public string CameraName => _name;
     public string? LastError { get; private set; }
 
@@ -100,7 +141,7 @@ public sealed class SonyCamera : ICameraBackend
                     _liveFrame = null;
                 }
 
-                if (!_connected && DateTime.UtcNow >= _nextTry)
+                if (!_connected && !_resting && DateTime.UtcNow >= _nextTry)
                 {
                     TryConnect();
                     _nextTry = DateTime.UtcNow.AddSeconds(3);
@@ -160,7 +201,10 @@ public sealed class SonyCamera : ICameraBackend
 
     public async Task<byte[]> CaptureAsync(TimeSpan timeout)
     {
-        var afMs = int.TryParse(Environment.GetEnvironmentVariable("SONY_AF_MS"), out var v) ? v : 500;
+        await WakeAsync();
+        // Kunci fokus (S1) sebelum jepret menambah jeda. Default 250 ms (dulu 500); SONY_AF_MS=0 menonaktifkannya
+        // bila kamera sudah fokus lewat live view / lensa manual.
+        var afMs = int.TryParse(Environment.GetEnvironmentVariable("SONY_AF_MS"), out var v) ? v : 250;
         var path = await Run(() =>
         {
             if (!_connected) throw new InvalidOperationException("Kamera tidak terhubung");
@@ -190,16 +234,23 @@ public sealed class SonyCamera : ICameraBackend
         throw new IOException("File foto dari kamera tidak bisa dibaca");
     }
 
-    public Task<bool> FocusAsync() => Run(() =>
+    public async Task<bool> FocusAsync()
+    {
+        await WakeAsync();
+        return await Run(FocusNow);
+    }
+
+    private bool FocusNow()
     {
         if (!_connected) throw new InvalidOperationException("Kamera tidak terhubung");
         return sony_focus(700) == 0;
-    });
+    }
 
     // ---- live view ---------------------------------------------------------
 
     public async Task<bool> StartLiveAsync(TimeSpan wait)
     {
+        await WakeAsync();
         await Run(() =>
         {
             if (!_connected) throw new InvalidOperationException("Kamera tidak terhubung");
@@ -334,7 +385,13 @@ public sealed class SonyCamera : ICameraBackend
         return map;
     }
 
-    public Task<Dictionary<string, PropState>> GetPropertiesAsync() => Run(() =>
+    public async Task<Dictionary<string, PropState>> GetPropertiesAsync()
+    {
+        await WakeAsync();
+        return await Run(GetPropertiesNow);
+    }
+
+    private Dictionary<string, PropState> GetPropertiesNow()
     {
         var result = new Dictionary<string, PropState>();
         foreach (var def in Props)
@@ -353,9 +410,15 @@ public sealed class SonyCamera : ICameraBackend
             result[def.Name] = new PropState(current, choices, null) { Label = def.Label, Group = def.Group, Writable = writable == 1 && n > 0 };
         }
         return result;
-    });
+    }
 
-    public Task<Dictionary<string, (bool Ok, string? Error)>> SetPropertiesAsync(Dictionary<string, string> values) => Run(() =>
+    public async Task<Dictionary<string, (bool Ok, string? Error)>> SetPropertiesAsync(Dictionary<string, string> values)
+    {
+        await WakeAsync();
+        return await Run(() => SetPropertiesNow(values));
+    }
+
+    private Dictionary<string, (bool Ok, string? Error)> SetPropertiesNow(Dictionary<string, string> values)
     {
         var results = new Dictionary<string, (bool, string?)>();
         foreach (var (name, raw) in values)
@@ -383,7 +446,7 @@ public sealed class SonyCamera : ICameraBackend
             results[name] = rc == 0 ? (true, null) : (false, $"Kamera menolak nilai ini (kode 0x{rc:X})");
         }
         return results;
-    });
+    }
 
     public Task<bool> DriveFocusAsync(bool far, int step) =>
         throw new NotSupportedException("Fokus manual dari layar belum tersedia untuk kamera Sony - gunakan ring fokus lensa");
