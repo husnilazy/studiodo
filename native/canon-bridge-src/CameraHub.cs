@@ -16,6 +16,9 @@ public sealed class CameraHub : ICameraBackend
             try { _backends.Add(make()); }
             catch (Exception ex) { _startupErrors.Add(ex.Message); Console.WriteLine($"[canon-bridge] mesin dilewati: {ex.Message}"); }
         }
+        // Mesin cadangan (Sony PTP) hanya mencoba kamera kalau tidak ada mesin lain yang sudah memegangnya.
+        foreach (var b in _backends.OfType<IYieldingBackend>())
+            b.OtherConnected = () => _backends.Any(o => !ReferenceEquals(o, b) && o.Connected);
     }
 
     public IReadOnlyList<ICameraBackend> Backends => _backends;

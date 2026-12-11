@@ -81,6 +81,8 @@ export interface StudiodoBridgeAPI {
     lastExit?: { code: number | null; signal: string | null; afterMs: number } | null;
     recentOutput?: string[];
     port?: number;
+    /** Semua bridge yang dijalankan (satu per kamera; lebih dari satu bila CANON_BRIDGE_INSTANCES diisi). */
+    instances?: { engine: "auto" | "canon" | "sony"; port: number; running: boolean; lastError?: string | null; lastExit?: { code: number | null; signal: string | null; afterMs: number } | null; recentOutput?: string[] }[];
   }>;
   digicamBridgeStatus: () => Promise<StudiodoDigicamBridgeStatus>;
   restartDigicamBridge: () => Promise<{ ok: boolean; error?: string }>;

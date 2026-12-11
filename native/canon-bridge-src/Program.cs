@@ -13,6 +13,17 @@ var port = int.TryParse(Environment.GetEnvironmentVariable("CANON_BRIDGE_PORT"),
 for (var i = 0; i < args.Length - 1; i++)
     if (args[i] == "--port" && int.TryParse(args[i + 1], out var p)) port = p;
 
+// Satu bridge boleh dikunci ke satu merek supaya beberapa bridge (satu per kamera, port berbeda) tidak berebut kamera yang sama:
+// --engine canon | sony | auto (default; env CANON_BRIDGE_ENGINE). "sony" = Camera Remote SDK + PTP langsung.
+var engineFilter = (Environment.GetEnvironmentVariable("CANON_BRIDGE_ENGINE") ?? "auto").Trim().ToLowerInvariant();
+for (var i = 0; i < args.Length - 1; i++)
+    if (args[i] == "--engine") engineFilter = args[i + 1].Trim().ToLowerInvariant();
+if (engineFilter is not ("auto" or "canon" or "sony"))
+{
+    Console.Error.WriteLine($"[canon-bridge] --engine \"{engineFilter}\" tidak dikenal (pilih: auto, canon, sony)");
+    Environment.Exit(2);
+}
+
 var builder = WebApplication.CreateSlimBuilder();
 builder.WebHost.UseUrls($"http://127.0.0.1:{port}");
 builder.Logging.SetMinimumLevel(LogLevel.Warning);
@@ -21,7 +32,10 @@ builder.Services.AddCors(o => o.AddDefaultPolicy(p => p.AllowAnyOrigin().AllowAn
 var app = builder.Build();
 app.UseCors();
 
-using var camera = new CameraHub(() => new EdsCamera(), () => new SonyCamera());
+var factories = new List<Func<ICameraBackend>>();
+if (engineFilter is "auto" or "canon") factories.Add(() => new EdsCamera());
+if (engineFilter is "auto" or "sony") { factories.Add(() => new SonyCamera()); factories.Add(() => new SonyPtpCamera()); }
+using var camera = new CameraHub(factories.ToArray());
 var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
 
 app.MapGet("/health", () => Results.Json(new
@@ -32,6 +46,7 @@ app.MapGet("/health", () => Results.Json(new
     state = camera.State,
     camera = camera.CameraName,
     error = camera.LastError,
+    engineFilter,
 }, json));
 
 app.MapPost("/capture", async (HttpContext ctx) =>
@@ -141,5 +156,5 @@ if (Environment.GetEnvironmentVariable("CANON_BRIDGE_DEBUG") == "1")
     });
 }
 
-Console.WriteLine($"[canon-bridge] jalan di http://127.0.0.1:{port}");
+Console.WriteLine($"[canon-bridge] jalan di http://127.0.0.1:{port} (mesin: {engineFilter})");
 app.Run();

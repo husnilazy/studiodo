@@ -2,28 +2,56 @@ const { spawn } = require("child_process");
 const fs = require("fs");
 const path = require("path");
 
-let bridgeProcess = null;
-let lastSpawnError = null;
-// Why the native bridge is (not) running. Its output used to be thrown away (stdio "ignore"), so a bridge that died the moment it
-// started — typically a missing .NET runtime or DLL on a fresh PC — looked exactly like "no camera detected" with no clue anywhere.
-let lastExit = null; // { code, signal, afterMs }
-let skippedReason = null;
-let startedAt = 0;
-const recentOutput = [];
-const rememberOutput = (chunk) => {
-  for (const line of String(chunk).split(/\r?\n/)) {
-    const text = line.trim();
-    if (!text) continue;
-    recentOutput.push(text.slice(0, 300));
-    if (recentOutput.length > 25) recentOutput.shift();
-    console.log(`[canon-bridge] ${text.slice(0, 300)}`);
-  }
-};
-
 // Bridge native (Canon EDSDK + Sony) — kontrak HTTP sama dengan digicam-bridge.cjs
 // tapi port berbeda supaya keduanya bisa jalan berdampingan; pilih mana yang dipakai
 // lewat "URL bridge kamera" di Admin > Kamera (http://127.0.0.1:5514 untuk yang native).
 const NATIVE_BRIDGE_PORT = Number(process.env.CANON_BRIDGE_PORT || 5514);
+const ENGINES = new Set(["auto", "canon", "sony"]);
+
+// Satu bridge = satu kamera. Default: satu bridge "auto" (kamera pertama yang ditemukan) di CANON_BRIDGE_PORT.
+// Untuk beberapa kamera berbeda merek, isi CANON_BRIDGE_INSTANCES="canon:5514,sony:5515" (mesin:port, dipisah koma);
+// tiap kamera lalu diarahkan ke URL bridge-nya di Admin > Kamera (kamera utama + kamera tambahan).
+function parseInstanceSpec(spec) {
+  const text = String(spec || "").trim();
+  if (!text) return [{ engine: "auto", port: NATIVE_BRIDGE_PORT }];
+  const seen = new Set();
+  const out = [];
+  for (const part of text.split(",")) {
+    const [engineRaw, portRaw] = part.trim().split(":");
+    const engine = String(engineRaw || "").trim().toLowerCase();
+    const port = Number(portRaw);
+    if (!ENGINES.has(engine) || !Number.isInteger(port) || port < 1024 || port > 65535 || seen.has(port)) {
+      console.error(`[canon-bridge] CANON_BRIDGE_INSTANCES: "${part.trim()}" dilewati (format mesin:port, mesin = auto|canon|sony, port unik 1024-65535)`);
+      continue;
+    }
+    seen.add(port);
+    out.push({ engine, port });
+  }
+  return out.length ? out : [{ engine: "auto", port: NATIVE_BRIDGE_PORT }];
+}
+
+const instances = parseInstanceSpec(process.env.CANON_BRIDGE_INSTANCES).map((spec) => ({
+  ...spec,
+  process: null,
+  lastSpawnError: null,
+  // Why the native bridge is (not) running. Its output used to be thrown away (stdio "ignore"), so a bridge that died the moment it
+  // started — typically a missing .NET runtime or DLL on a fresh PC — looked exactly like "no camera detected" with no clue anywhere.
+  lastExit: null, // { code, signal, afterMs }
+  startedAt: 0,
+  recentOutput: [],
+}));
+let skippedReason = null;
+
+const rememberOutput = (inst, chunk) => {
+  const tag = instances.length > 1 ? `[canon-bridge:${inst.engine}:${inst.port}]` : "[canon-bridge]";
+  for (const line of String(chunk).split(/\r?\n/)) {
+    const text = line.trim();
+    if (!text) continue;
+    inst.recentOutput.push(text.slice(0, 300));
+    if (inst.recentOutput.length > 25) inst.recentOutput.shift();
+    console.log(`${tag} ${text.slice(0, 300)}`);
+  }
+};
 
 function getBridgePath() {
   if (process.env.STUDIODO_CANON_BRIDGE) return process.env.STUDIODO_CANON_BRIDGE;
@@ -46,6 +74,38 @@ function isProcessRunning(imageName) {
   }
 }
 
+const isRunning = (inst) => Boolean(inst.process && !inst.process.killed);
+
+function spawnInstance(inst, executable) {
+  inst.lastSpawnError = null;
+  inst.lastExit = null;
+  inst.startedAt = Date.now();
+  const args = ["--port", String(inst.port)];
+  // "auto" tidak mengirim --engine supaya perilaku lama (dan bridge lama yang belum mengenal --engine) tetap sama.
+  if (inst.engine !== "auto") args.push("--engine", inst.engine);
+  inst.process = spawn(executable, args, {
+    cwd: path.dirname(executable),
+    windowsHide: true,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const child = inst.process;
+  child.stdout?.on("data", (c) => rememberOutput(inst, c));
+  child.stderr?.on("data", (c) => rememberOutput(inst, c));
+  child.once("exit", (code, signal) => {
+    inst.lastExit = { code, signal, afterMs: Date.now() - inst.startedAt };
+    console.error(`[canon-bridge:${inst.engine}:${inst.port}] berhenti: kode=${code} sinyal=${signal} setelah ${inst.lastExit.afterMs} ms`);
+    if (inst.process === child) inst.process = null;
+  });
+  // Without this, a spawn failure (missing DLL dependency, permission
+  // denied, etc.) surfaces as an unhandled "error" event on the child
+  // process — logged here instead so canon:bridgeStatus can report it.
+  child.once("error", (error) => {
+    inst.lastSpawnError = error instanceof Error ? error.message : String(error);
+    console.error(`[canon-bridge:${inst.engine}:${inst.port}] Gagal menjalankan canon-bridge.exe`, error);
+    if (inst.process === child) inst.process = null;
+  });
+}
+
 function startCanonBridge() {
   skippedReason = null;
   if (process.env.CANON_BRIDGE_ENABLED === "false") {
@@ -61,58 +121,49 @@ function startCanonBridge() {
     skippedReason = "Canon bridge executable belum dipasang";
     return { available: false, reason: skippedReason };
   }
-  if (bridgeProcess && !bridgeProcess.killed) {
-    return { available: true, executable, alreadyRunning: true };
+  let started = 0;
+  for (const inst of instances) {
+    if (isRunning(inst)) continue;
+    spawnInstance(inst, executable);
+    started += 1;
   }
-
-  lastSpawnError = null;
-  lastExit = null;
-  startedAt = Date.now();
-  bridgeProcess = spawn(executable, ["--port", String(NATIVE_BRIDGE_PORT)], {
-    cwd: path.dirname(executable),
-    windowsHide: true,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  bridgeProcess.stdout?.on("data", rememberOutput);
-  bridgeProcess.stderr?.on("data", rememberOutput);
-  bridgeProcess.once("exit", (code, signal) => {
-    lastExit = { code, signal, afterMs: Date.now() - startedAt };
-    console.error(`[canon-bridge] berhenti: kode=${code} sinyal=${signal} setelah ${lastExit.afterMs} ms`);
-    bridgeProcess = null;
-  });
-  // Without this, a spawn failure (missing DLL dependency, permission
-  // denied, etc.) surfaces as an unhandled "error" event on the child
-  // process — logged here instead so canon:bridgeStatus can report it.
-  bridgeProcess.once("error", (error) => {
-    lastSpawnError = error instanceof Error ? error.message : String(error);
-    console.error("[canon-bridge] Gagal menjalankan canon-bridge.exe", error);
-    bridgeProcess = null;
-  });
-  return { available: true, executable };
+  return started === 0 ? { available: true, executable, alreadyRunning: true } : { available: true, executable, instances: instances.length };
 }
 
 function stopCanonBridge() {
-  if (bridgeProcess && !bridgeProcess.killed) bridgeProcess.kill();
-  bridgeProcess = null;
+  for (const inst of instances) {
+    if (isRunning(inst)) inst.process.kill();
+    inst.process = null;
+  }
 }
 
 // Ground truth for the UI/IPC — reflects whether the executable actually
 // exists on disk right now, not just whether the app is packaged. Previously
 // the IPC handler in main.cjs reported "configured: true" merely because the
 // app was packaged, even when canon-bridge.exe was never installed.
+// Field top-level = bridge pertama (kompatibel dengan UI lama); `instances` memuat semuanya.
 function getCanonBridgeStatus() {
   const executable = getBridgePath();
   const configured = Boolean(executable && fs.existsSync(executable));
+  const primary = instances[0];
   return {
     configured,
     executable: executable ?? null,
-    running: Boolean(bridgeProcess && !bridgeProcess.killed),
-    lastError: lastSpawnError,
+    running: isRunning(primary),
+    lastError: primary.lastSpawnError,
     skippedReason,
-    lastExit,
-    recentOutput: recentOutput.slice(-8),
-    port: NATIVE_BRIDGE_PORT,
+    lastExit: primary.lastExit,
+    recentOutput: primary.recentOutput.slice(-8),
+    port: primary.port,
+    instances: instances.map((inst) => ({
+      engine: inst.engine,
+      port: inst.port,
+      running: isRunning(inst),
+      lastError: inst.lastSpawnError,
+      lastExit: inst.lastExit,
+      recentOutput: inst.recentOutput.slice(-8),
+    })),
   };
 }
 
-module.exports = { startCanonBridge, stopCanonBridge, getCanonBridgeStatus };
+module.exports = { startCanonBridge, stopCanonBridge, getCanonBridgeStatus, parseInstanceSpec };
