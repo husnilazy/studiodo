@@ -30,7 +30,31 @@ function parseInstanceSpec(spec) {
   return out.length ? out : [{ engine: "auto", port: NATIVE_BRIDGE_PORT }];
 }
 
-const instances = parseInstanceSpec(process.env.CANON_BRIDGE_INSTANCES).map((spec) => ({
+const DUAL_SPEC = "canon:5514,sony:5515";
+
+// Pilihan admin ("dual" = satu bridge Canon + satu bridge Sony) disimpan di userData supaya bertahan antar restart.
+// CANON_BRIDGE_INSTANCES (env) tetap menang bila diisi.
+function modeFilePath() {
+  try {
+    return path.join(require("electron").app.getPath("userData"), "canon-bridge-mode.json");
+  } catch {
+    return null;
+  }
+}
+function readSavedMode() {
+  const file = modeFilePath();
+  try {
+    return file && JSON.parse(fs.readFileSync(file, "utf8")).mode === "dual" ? "dual" : "single";
+  } catch {
+    return "single";
+  }
+}
+function activeSpec() {
+  if (process.env.CANON_BRIDGE_INSTANCES) return process.env.CANON_BRIDGE_INSTANCES;
+  return readSavedMode() === "dual" ? DUAL_SPEC : "";
+}
+
+const makeInstances = (spec) => parseInstanceSpec(spec).map((spec) => ({
   ...spec,
   process: null,
   lastSpawnError: null,
@@ -40,6 +64,7 @@ const instances = parseInstanceSpec(process.env.CANON_BRIDGE_INSTANCES).map((spe
   startedAt: 0,
   recentOutput: [],
 }));
+let instances = makeInstances(activeSpec());
 let skippedReason = null;
 
 const rememberOutput = (inst, chunk) => {
@@ -130,6 +155,26 @@ function startCanonBridge() {
   return started === 0 ? { available: true, executable, alreadyRunning: true } : { available: true, executable, instances: instances.length };
 }
 
+// Ganti mode lalu mulai ulang bridge. Dipanggil dari Admin > Kamera.
+async function setBridgeMode(mode) {
+  const next = mode === "dual" ? "dual" : "single";
+  if (process.env.CANON_BRIDGE_INSTANCES) return { ok: false, error: "CANON_BRIDGE_INSTANCES diatur lewat environment, jadi mode tidak bisa diubah dari aplikasi." };
+  const file = modeFilePath();
+  if (!file) return { ok: false, error: "Folder data aplikasi tidak tersedia." };
+  try {
+    fs.writeFileSync(file, JSON.stringify({ mode: next }));
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+  const old = instances;
+  stopCanonBridge();
+  // Beri waktu proses lama melepas kamera & port sebelum yang baru dimulai.
+  await new Promise((resolve) => setTimeout(resolve, 1200));
+  instances = makeInstances(activeSpec());
+  const result = startCanonBridge();
+  return { ok: true, mode: next, previousInstances: old.length, result };
+}
+
 function stopCanonBridge() {
   for (const inst of instances) {
     if (isRunning(inst)) inst.process.kill();
@@ -147,6 +192,8 @@ function getCanonBridgeStatus() {
   const configured = Boolean(executable && fs.existsSync(executable));
   const primary = instances[0];
   return {
+    mode: instances.length > 1 ? "dual" : "single",
+    modeLocked: Boolean(process.env.CANON_BRIDGE_INSTANCES),
     configured,
     executable: executable ?? null,
     running: isRunning(primary),
@@ -166,4 +213,4 @@ function getCanonBridgeStatus() {
   };
 }
 
-module.exports = { startCanonBridge, stopCanonBridge, getCanonBridgeStatus, parseInstanceSpec };
+module.exports = { startCanonBridge, stopCanonBridge, getCanonBridgeStatus, setBridgeMode, parseInstanceSpec };
