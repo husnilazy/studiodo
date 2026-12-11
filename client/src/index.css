@@ -485,6 +485,15 @@ html.admin-themed select option {
   color: var(--kiosk-text);
 }
 
+/* A new page / menu / tab sliding in. Pure CSS and enter-only, so new content can never be left waiting (and invisible) for the
+   old one to finish leaving. No fill-mode "forwards": a finished animation leaves no transform or filter behind, otherwise the
+   wrapper would become the containing block of every position:fixed modal inside it. Kiosk screens add a soft blur. */
+@keyframes view-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes view-in-soft { from { opacity: 0; transform: translateY(10px); filter: blur(3px); } to { opacity: 1; transform: none; filter: none; } }
+.view-in { animation: view-in 0.22s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+.view-in-soft { animation: view-in-soft 0.28s cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+@media (prefers-reduced-motion: reduce) { .view-in, .view-in-soft { animation: none; } }
+
 /* Custom <Select> popup and page-to-page motion in the dashboards. */
 @keyframes sa-pop { from { opacity: 0; transform: translateY(-6px) scale(0.97); } to { opacity: 1; transform: none; } }
 @keyframes sa-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }

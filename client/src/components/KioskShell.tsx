@@ -10,6 +10,7 @@ import { useHiddenAdminEntry } from "@/lib/adminEntry";
 import { useAutoInstallUpdate } from "@/lib/autoInstallUpdate";
 import UpdateNotice from "@/components/UpdateNotice";
 import { IS_KIOSK_PREVIEW } from "@/lib/previewMode";
+import ScreenBackgroundLayer from "@/components/ScreenBackgroundLayer";
 
 export default function KioskShell({ children }: { children: React.ReactNode }) {
   const config = useBoothConfig((s) => s.config);
@@ -67,6 +68,7 @@ export default function KioskShell({ children }: { children: React.ReactNode }) 
           : "none",
       }}
     >
+      <ScreenBackgroundLayer />
       <div className="kinetic-noise" />
 
       {/* Network status pill (top-right) */}

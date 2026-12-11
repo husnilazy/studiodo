@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { pushConfigNow, syncBoothConfigFromServer } from "@/lib/boothConfigStore";
 import { Link } from "wouter";
-import { AnimatePresence, motion } from "framer-motion";
 import { api } from "@/lib/api";
 import { isViewOnlyAdmin, setAdminToken } from "@/lib/api";
 import { useBoothConfig } from "@/lib/boothConfigStore";
@@ -30,6 +29,7 @@ import { Icon } from "@/components/kiosk/Icons";
 import { BrandLogo } from "@/components/BrandLogo";
 import { AdminKeyboardToggle, AdminThemeToggle } from "@/components/AdminControls";
 import AdminNotificationBell from "@/components/AdminNotificationBell";
+import CameraConnectionNotifier from "@/components/CameraConnectionNotifier";
 import HelpChatButton from "@/components/HelpChatButton";
 import NetProgressBar from "@/components/NetProgressBar";
 import SetupGuideCard from "@/components/SetupGuideCard";
@@ -858,6 +858,7 @@ export default function AdminDashboard() {
     <div className="flex h-full gap-3 overflow-hidden bg-[var(--kiosk-background)] p-0 text-[var(--kiosk-text)] md:p-3 md:gap-4">
       <NetProgressBar />
       <UpdateNotice mode="admin" />
+      <CameraConnectionNotifier onOpenSettings={() => { setSection("kiosk"); setKioskSubtab("camera"); }} />
       <aside className="hidden w-64 shrink-0 flex-col gap-1 overflow-y-auto rounded-[28px] border border-fg/10 bg-surface p-4 shadow-sm md:flex">
         <div className="mb-4 px-2 pt-2">
           <BrandLogo className="h-8" />
@@ -873,6 +874,7 @@ export default function AdminDashboard() {
           <div>
             <p className="mb-1.5 px-3 text-[10px] font-semibold uppercase tracking-[.16em] text-fg/35">Konten</p>
             <Link href="/admin/frames" className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-fg/60 transition hover:bg-fg/[0.06] hover:text-fg"><Icon name="frame" className="h-[18px] w-[18px] shrink-0" />Kelola Frame</Link>
+            <Link href="/admin/custom-frames" className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-fg/60 transition hover:bg-fg/[0.06] hover:text-fg"><Icon name="ticket" className="h-[18px] w-[18px] shrink-0" />Frame Pelanggan</Link>
           </div>
         </nav>
         <div className="mt-auto space-y-2 pt-6">
@@ -930,15 +932,7 @@ export default function AdminDashboard() {
             ))}
           </nav>
           {initialLoading ? <OverviewSkeleton /> : (
-          <AnimatePresence mode="wait">
-            <motion.div
-              className={fitSection ? "min-h-0 flex-1" : undefined}
-              key={section}
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.18 }}
-            >
+            <div className={`view-in ${fitSection ? "min-h-0 flex-1" : ""}`} key={section}>
           {section === "monitor" && (
             <>
               <SetupGuideCard onOpenKeys={() => { setSection("kiosk"); setKioskSubtab("keys"); }} />
@@ -1012,8 +1006,7 @@ export default function AdminDashboard() {
           {section === "crm" && <CrmPanel />}
           {section === "traffic" && <TrafficMonitor sessions={sessions} traffic={overview.traffic} metrics={metrics} />}
           {section === "media" && <MediaLibrary sessions={sessions} metrics={metrics} downloadAsset={downloadAsset} printAsset={printAsset} downloadingKeys={downloadingKeys} />}
-            </motion.div>
-          </AnimatePresence>
+            </div>
           )}
         </div>
       </main>

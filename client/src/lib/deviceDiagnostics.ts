@@ -1,3 +1,4 @@
+import { CONNECTION_LABEL, loadPrinterConnections } from "@/lib/printerConnection";
 import { kioskAuthHeaders } from "./api";
 import { checkTetherBridge } from "./camera";
 import { getApiBaseUrl, getKioskKey } from "./apiConfig";
@@ -64,5 +65,10 @@ export async function checkPrinter(printerName: string | null): Promise<Diagnost
     return { status: "warn", detail: "Printer yang dipilih sebelumnya sudah tidak terdeteksi." };
   }
   if (!printerName) return { status: "warn", detail: "Belum ada printer dipilih." };
-  return { status: "ok", detail: `Printer "${printerName}" siap.` };
+  const connection = (await loadPrinterConnections())?.find((printer) => printer.name === printerName);
+  if (!connection) return { status: "ok", detail: `Printer "${printerName}" siap.` };
+  const how = CONNECTION_LABEL[connection.kind];
+  if (connection.status === "offline") return { status: "warn", detail: `Printer "${printerName}" offline (${how}).` };
+  if (connection.status === "unknown") return { status: "ok", detail: `Printer "${printerName}" terpasang (${how}); statusnya belum bisa dipastikan.` };
+  return { status: "ok", detail: `Printer "${printerName}" siap (${how}).` };
 }

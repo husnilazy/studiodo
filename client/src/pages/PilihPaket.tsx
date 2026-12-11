@@ -14,6 +14,7 @@ import { BackButton, KioskPage, ScreenTitle, Spinner } from "@/components/kiosk/
 import { Icon } from "@/components/kiosk/Icons";
 import { usePaidGuard } from "@/lib/usePaidGuard";
 import { resolvePackageLayout } from "@/lib/kioskStyles";
+import FreePackagesLayout, { cardSkin, type CardSkin } from "@/components/kiosk/FreePackagesLayout";
 
 const EVENT_PACKAGE_ID = "event-session";
 
@@ -85,6 +86,9 @@ function PrintSheet({ pkg, option, onCancel, onConfirm }: { pkg: Package; option
   );
 }
 
+const PLAIN_CARD = "shadow-lg";
+const choiceClass = (skin: CardSkin | undefined, base: string) => (skin?.button ? `inline-flex items-center justify-center gap-2 font-semibold shadow-lg ${base} px-6 py-3` : `k-btn k-btn-accent ${base}`);
+
 function Feature({ icon, label }: { icon: string; label: string }) {
   return (
     <li className="flex items-center gap-3 text-sm md:text-base landscape:gap-2 landscape:text-sm">
@@ -96,7 +100,7 @@ function Feature({ icon, label }: { icon: string; label: string }) {
   );
 }
 
-function PackageCard({ pkg, index, onChoose }: { pkg: Package; index: number; onChoose: ChooseFn }) {
+function PackageCard({ pkg, index, onChoose, skin }: { pkg: Package; index: number; onChoose: ChooseFn; skin?: CardSkin }) {
   const [selectedExtras, setSelectedExtras] = useState<string[]>([]);
   const extras = pkg.extraPrints ?? [];
   const extrasTotal = extras.filter((e) => selectedExtras.includes(e.id)).reduce((sum, e) => sum + Number(e.price), 0);
@@ -110,26 +114,27 @@ function PackageCard({ pkg, index, onChoose }: { pkg: Package; index: number; on
       initial={{ opacity: 0, y: 28 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ delay: index * 0.08, duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
-      className="glass-panel kinetic-card-hover relative flex h-full flex-col overflow-hidden rounded-[2rem] text-left"
+      className={`${skin?.card ? PLAIN_CARD : "glass-panel"} kinetic-card-hover relative flex h-full flex-col overflow-hidden rounded-[2rem] text-left`}
+      style={skin?.card}
     >
-      {pkg.thumbnailUrl && (
+      {pkg.thumbnailUrl && !skin?.hideImage && (
         <div className="h-36 shrink-0 overflow-hidden landscape:h-20">
           <img src={pkg.thumbnailUrl} alt="" className="h-full w-full object-cover" />
         </div>
       )}
       <div className="flex flex-1 flex-col p-7 md:p-8 landscape:p-4 landscape:md:p-5">
         <h2 className="font-display text-2xl font-semibold tracking-tight md:text-3xl landscape:text-xl landscape:md:text-2xl">{pkg.name}</h2>
-        {pkg.description && <p className="mt-1.5 text-sm text-muted md:text-base landscape:mt-0.5 landscape:text-sm">{pkg.description}</p>}
+        {pkg.description && !skin?.hideDescription && <p className="mt-1.5 text-sm text-muted md:text-base landscape:mt-0.5 landscape:text-sm">{pkg.description}</p>}
 
-        <p className="mt-5 font-display text-3xl font-semibold tracking-tight text-accent md:text-4xl landscape:mt-2 landscape:text-2xl landscape:md:text-3xl">{isFree ? "Gratis" : formatIDR(pkg.price)}</p>
+        <p className="mt-5 font-display text-3xl font-semibold tracking-tight text-accent md:text-4xl landscape:mt-2 landscape:text-2xl landscape:md:text-3xl" style={{ color: skin?.priceColor }}>{isFree ? "Gratis" : formatIDR(pkg.price)}</p>
 
-        <ul className="mt-6 flex flex-col gap-3 landscape:mt-2 landscape:flex-row landscape:flex-wrap landscape:gap-x-4 landscape:gap-y-1">
+        {!skin?.hideFeatures && <ul className="mt-6 flex flex-col gap-3 landscape:mt-2 landscape:flex-row landscape:flex-wrap landscape:gap-x-4 landscape:gap-y-1">
           <Feature icon="camera" label={`${pkg.photoCount} foto`} />
           {pkg.hasGif && <Feature icon="gif" label="GIF animasi" />}
           {pkg.hasVideo && <Feature icon="video" label="Video singkat" />}
           {pkg.hasStopMotion && <Feature icon="video" label="Video stop motion" />}
           <span className="k-desc contents"><Feature icon="download" label="Unduh lewat QR code" /></span>
-        </ul>
+        </ul>}
         <PaperBundleRow items={pkg.paperItems} className="mt-4 landscape:mt-2" />
 
         {/* Extras are shown up front (they used to hide behind a collapsed row that customers never opened) */}
@@ -153,7 +158,7 @@ function PackageCard({ pkg, index, onChoose }: { pkg: Package; index: number; on
                       </span>
                       {extra.name}
                     </span>
-                    <span className="font-semibold text-accent">+{formatIDR(extra.price)}</span>
+                    <span className="font-semibold text-accent" style={{ color: skin?.priceColor }}>+{formatIDR(extra.price)}</span>
                   </button>
                 );
               })}
@@ -161,8 +166,8 @@ function PackageCard({ pkg, index, onChoose }: { pkg: Package; index: number; on
           </div>
         )}
 
-        <div className="mt-auto pt-7 landscape:pt-3"><button type="button" onClick={() => onChoose(pkg, selectedExtras, 0)} className="k-btn k-btn-accent k-btn-lg w-full landscape:!min-h-[3rem] landscape:!py-2">
-          Pilih paket ini
+        <div className="mt-auto pt-7 landscape:pt-3"><button type="button" onClick={() => onChoose(pkg, selectedExtras, 0)} className={choiceClass(skin, "k-btn-lg w-full landscape:!min-h-[3rem] landscape:!py-2")} style={skin?.button}>
+          {skin?.buttonLabel ?? "Pilih paket ini"}
           {total !== Number(pkg.price) && <span className="rounded-full bg-white/20 px-2.5 py-0.5 text-sm">{formatIDR(total)}</span>}
           <Icon name="arrow-right" className="h-5 w-5" />
         </button></div>
@@ -172,7 +177,7 @@ function PackageCard({ pkg, index, onChoose }: { pkg: Package; index: number; on
 }
 
 /** "Daftar" layout: one compact row per package, add-ons as chips — fastest to scan, used by the Minimalis style. */
-function PackageRow({ pkg, index, onChoose }: { pkg: Package; index: number; onChoose: ChooseFn }) {
+function PackageRow({ pkg, index, onChoose, skin }: { pkg: Package; index: number; onChoose: ChooseFn; skin?: CardSkin }) {
   const [selectedExtras, setSelectedExtras] = useState<string[]>([]);
   const extras = pkg.extraPrints ?? [];
   const extrasTotal = extras.filter((e) => selectedExtras.includes(e.id)).reduce((sum, e) => sum + Number(e.price), 0);
@@ -186,14 +191,15 @@ function PackageRow({ pkg, index, onChoose }: { pkg: Package; index: number; onC
       initial={{ opacity: 0, x: -20 }}
       animate={{ opacity: 1, x: 0 }}
       transition={{ delay: index * 0.07, duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
-      className="glass-panel flex w-full flex-col gap-4 rounded-3xl p-5 text-left md:flex-row md:items-center md:gap-6 md:p-6"
+      className={`${skin?.card ? PLAIN_CARD : "glass-panel"} flex w-full flex-col gap-4 rounded-3xl p-5 text-left md:flex-row md:items-center md:gap-6 md:p-6`}
+      style={skin?.card}
     >
-      {pkg.thumbnailUrl && <img src={pkg.thumbnailUrl} alt="" className="h-24 w-full shrink-0 rounded-2xl object-cover md:h-28 md:w-28" />}
+      {pkg.thumbnailUrl && !skin?.hideImage && <img src={pkg.thumbnailUrl} alt="" className="h-24 w-full shrink-0 rounded-2xl object-cover md:h-28 md:w-28" />}
       <div className="min-w-0 flex-1">
         <h2 className="font-display text-2xl font-semibold tracking-tight md:text-3xl">{pkg.name}</h2>
-        <p className="mt-1 text-sm font-semibold text-accent md:text-base">{included}</p>
+        {!skin?.hideFeatures && <p className="mt-1 text-sm font-semibold text-accent md:text-base" style={{ color: skin?.priceColor }}>{included}</p>}
         <PaperBundleRow items={pkg.paperItems} className="mt-3" />
-        {pkg.description && <p className="mt-1 text-sm text-muted md:text-base">{pkg.description}</p>}
+        {pkg.description && !skin?.hideDescription && <p className="mt-1 text-sm text-muted md:text-base">{pkg.description}</p>}
         {extras.length > 0 && (
           <div className="mt-3 flex flex-wrap gap-2">
             {extras.map((extra) => {
@@ -201,7 +207,7 @@ function PackageRow({ pkg, index, onChoose }: { pkg: Package; index: number; onC
               return (
                 <button key={extra.id} type="button" onClick={() => toggleExtra(extra.id)} aria-pressed={checked} className={`flex min-h-[2.5rem] items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm transition ${checked ? "border-accent bg-accent/10 font-semibold" : "border-fg/15 hover:border-fg/35"}`}>
                   <span className={`flex h-4 w-4 items-center justify-center rounded-full border-2 ${checked ? "border-accent bg-accent text-on-accent" : "border-fg/30"}`}>{checked && <Icon name="check" className="h-2.5 w-2.5" strokeWidth={4} />}</span>
-                  {extra.name} <span className="text-accent">+{formatIDR(extra.price)}</span>
+                  {extra.name} <span className="text-accent" style={{ color: skin?.priceColor }}>+{formatIDR(extra.price)}</span>
                 </button>
               );
             })}
@@ -209,9 +215,9 @@ function PackageRow({ pkg, index, onChoose }: { pkg: Package; index: number; onC
         )}
       </div>
       <div className="flex shrink-0 items-center justify-between gap-5 md:flex-col md:items-end md:gap-3">
-        <p className="font-display text-3xl font-semibold tracking-tight md:text-4xl">{isFree ? "Gratis" : formatIDR(total)}</p>
-        <button type="button" onClick={() => onChoose(pkg, selectedExtras, 0)} className="k-btn k-btn-accent">
-          Pilih <Icon name="arrow-right" className="h-5 w-5" />
+        <p className="font-display text-3xl font-semibold tracking-tight md:text-4xl" style={{ color: skin?.priceColor }}>{isFree ? "Gratis" : formatIDR(total)}</p>
+        <button type="button" onClick={() => onChoose(pkg, selectedExtras, 0)} className={choiceClass(skin, "")} style={skin?.button}>
+          {skin?.buttonLabel ?? "Pilih"} <Icon name="arrow-right" className="h-5 w-5" />
         </button>
       </div>
     </motion.article>
@@ -219,21 +225,21 @@ function PackageRow({ pkg, index, onChoose }: { pkg: Package; index: number; onC
 }
 
 /** One-price mode: no package list. The booth sells a single package; the customer only chooses how many extra prints. */
-function SinglePriceCard({ pkg, onChoose }: { pkg: Package; onChoose: ChooseFn }) {
+function SinglePriceCard({ pkg, onChoose, skin }: { pkg: Package; onChoose: ChooseFn; skin?: CardSkin }) {
   const total = Number(pkg.price) ;
   const included = [`${pkg.photoCount} foto`, pkg.hasGif && "GIF", pkg.hasVideo && "Video", pkg.hasStopMotion && "Stop motion"].filter(Boolean) as string[];
   return (
-    <motion.article initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }} className="glass-panel flex w-full max-w-[34rem] flex-col gap-5 rounded-[2rem] p-7 text-center md:p-9 landscape:gap-3 landscape:p-5">
-      {pkg.thumbnailUrl && <img src={pkg.thumbnailUrl} alt="" className="mx-auto h-36 w-full rounded-2xl object-cover landscape:h-24" />}
+    <motion.article initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }} className={`${skin?.card ? PLAIN_CARD : "glass-panel"} flex w-full max-w-[34rem] flex-col gap-5 rounded-[2rem] p-7 text-center md:p-9 landscape:gap-3 landscape:p-5`} style={skin?.card}>
+      {pkg.thumbnailUrl && !skin?.hideImage && <img src={pkg.thumbnailUrl} alt="" className="mx-auto h-36 w-full rounded-2xl object-cover landscape:h-24" />}
       <div>
         <h2 className="font-display text-3xl font-semibold tracking-tight md:text-4xl landscape:text-2xl">{pkg.name}</h2>
-        {pkg.description && <p className="mt-1.5 text-sm text-muted md:text-base">{pkg.description}</p>}
-        <p className="mt-3 font-display text-5xl font-semibold tracking-tight text-accent landscape:text-4xl">{Number(pkg.price) === 0 ? "Gratis" : formatIDR(pkg.price)}</p>
-        <p className="mt-2 text-sm font-semibold text-muted">{included.join("  ·  ")}</p>
+        {pkg.description && !skin?.hideDescription && <p className="mt-1.5 text-sm text-muted md:text-base">{pkg.description}</p>}
+        <p className="mt-3 font-display text-5xl font-semibold tracking-tight text-accent landscape:text-4xl" style={{ color: skin?.priceColor }}>{Number(pkg.price) === 0 ? "Gratis" : formatIDR(pkg.price)}</p>
+        {!skin?.hideFeatures && <p className="mt-2 text-sm font-semibold text-muted">{included.join("  ·  ")}</p>}
         <PaperBundleRow items={pkg.paperItems} className="mt-4 justify-center" />
       </div>
-      <button type="button" onClick={() => onChoose(pkg, [], 0)} className="k-btn k-btn-accent k-btn-lg w-full">
-        Mulai foto <Icon name="arrow-right" className="h-5 w-5" />
+      <button type="button" onClick={() => onChoose(pkg, [], 0)} className={choiceClass(skin, "k-btn-lg w-full")} style={skin?.button}>
+        {skin?.buttonLabel ?? "Mulai foto"} <Icon name="arrow-right" className="h-5 w-5" />
       </button>
     </motion.article>
   );
@@ -335,11 +341,9 @@ export default function PilihPaket() {
     navigate(getNextRoute("packages", boothConfig.kioskFlow));
   };
 
-  return (
-    <ScreenLayoutBoundary screenKey="packages">
-      <KioskPage step="packages">
-        <ScreenTitle title={boothConfig.packageHeadline || "Pilih Paket"} />
-
+  /** Event banner, loading / empty / offline notices and the packages, used by the built-in and the free layout. */
+  const packageList = (layout: typeof packageLayout, skin?: CardSkin, columns?: number) => (
+    <>
         {eventActive && (
           <div className="rounded-2xl border border-emerald-400/30 bg-emerald-500/10 px-5 py-3 text-center text-sm text-emerald-700">
             <span className="font-semibold">{boothConfig.eventName || "Event aktif"}</span> · {boothConfig.eventFreeEntry ? "Semua paket gratis di event ini" : "Promo event sedang berlaku"}
@@ -365,42 +369,74 @@ export default function PilihPaket() {
         )}
 
         {!eventActive && singlePackage && (
-          <SinglePriceCard pkg={singlePackage} onChoose={requestChoose} />
+          <SinglePriceCard pkg={singlePackage} onChoose={requestChoose} skin={skin} />
         )}
-        {!eventActive && !singlePackage && packageLayout === "list" && (
+        {!eventActive && !singlePackage && layout === "list" && (
           <div className="flex w-full max-w-[1100px] flex-col gap-4">
-            {packages.map((pkg, i) => <PackageRow key={pkg.id} pkg={pkg} index={i} onChoose={requestChoose} />)}
+            {packages.map((pkg, i) => <PackageRow key={pkg.id} pkg={pkg} index={i} onChoose={requestChoose} skin={skin} />)}
           </div>
         )}
-        {!eventActive && !singlePackage && packageLayout === "carousel" && (
+        {!eventActive && !singlePackage && layout === "carousel" && (
           <>
             <div className="pkg-carousel">
               {packages.map((pkg, i) => (
                 <div key={pkg.id} className="pkg-slot flex">
-                  <div className="w-full"><PackageCard pkg={pkg} index={i} onChoose={requestChoose} /></div>
+                  <div className="w-full"><PackageCard pkg={pkg} index={i} onChoose={requestChoose} skin={skin} /></div>
                 </div>
               ))}
             </div>
             {packages.length > 1 && <p className="-mt-4 flex items-center gap-2 text-sm text-muted"><Icon name="arrow-left" className="h-4 w-4" /> Geser untuk melihat paket lain <Icon name="arrow-right" className="h-4 w-4" /></p>}
           </>
         )}
-        {!eventActive && !singlePackage && packageLayout === "grid" && (
-          <div className="grid w-full max-w-[1500px] items-stretch gap-6" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 17rem), 1fr))" }}>
+        {!eventActive && !singlePackage && layout === "grid" && (
+          // Tablet tegak muat 2 kolom: kartu ganjil yang tersisa ditaruh di tengah (mulai 700px, di bawah itu cuma 1 kolom).
+          <div className="grid w-full max-w-[1500px] items-stretch gap-6 tablet:portrait:min-[700px]:[&>*:last-child:nth-child(odd)]:col-span-2 tablet:portrait:min-[700px]:[&>*:last-child:nth-child(odd)]:max-w-[calc(50%-0.75rem)]" style={{ gridTemplateColumns: columns ? `repeat(${columns}, minmax(0, 1fr))` : "repeat(auto-fit, minmax(min(100%, 17rem), 1fr))" }}>
             {packages.map((pkg, i) => (
               <div key={pkg.id} className="pkg-slot mx-auto w-full max-w-[34rem]">
-                <PackageCard pkg={pkg} index={i} onChoose={requestChoose} />
+                <PackageCard pkg={pkg} index={i} onChoose={requestChoose} skin={skin} />
               </div>
             ))}
           </div>
         )}
+    </>
+  );
 
-        <BackButton onClick={() => navigate(getPreviousRoute("packages", boothConfig.kioskFlow))} label="Kembali ke awal" />
+  const printSheet = (
+    <AnimatePresence>
+      {printPrompt && printOption && (
+        <PrintSheet key="print-sheet" pkg={printPrompt.pkg} option={printOption} onCancel={() => setPrintPrompt(null)} onConfirm={(qty) => { const { pkg, extraIds } = printPrompt; setPrintPrompt(null); choose(pkg, extraIds, qty); }} />
+      )}
+    </AnimatePresence>
+  );
+
+  const back = () => navigate(getPreviousRoute("packages", boothConfig.kioskFlow));
+
+  // The tenant's own layout (UI Builder). The old screen builder's canvas keeps showing the built-in screen it edits.
+  const design = boothConfig.packagesDesign;
+  if (design?.enabled && !positionable?.editMode) {
+    return (
+      <>
+        <FreePackagesLayout
+          design={design}
+          headline={boothConfig.packageHeadline || "Pilih Paket"}
+          onBack={back}
+          renderList={(block) => packageList(block.cardLayout ?? packageLayout, cardSkin(block), block.columns || undefined)}
+        />
+        {printSheet}
+      </>
+    );
+  }
+
+  return (
+    <ScreenLayoutBoundary screenKey="packages">
+      <KioskPage step="packages">
+        <ScreenTitle title={boothConfig.packageHeadline || "Pilih Paket"} />
+
+        {packageList(packageLayout)}
+
+        <BackButton onClick={back} label="Kembali ke awal" />
       </KioskPage>
-      <AnimatePresence>
-        {printPrompt && printOption && (
-          <PrintSheet key="print-sheet" pkg={printPrompt.pkg} option={printOption} onCancel={() => setPrintPrompt(null)} onConfirm={(qty) => { const { pkg, extraIds } = printPrompt; setPrintPrompt(null); choose(pkg, extraIds, qty); }} />
-        )}
-      </AnimatePresence>
+      {printSheet}
     </ScreenLayoutBoundary>
   );
 }

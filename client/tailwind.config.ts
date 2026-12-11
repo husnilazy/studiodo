@@ -93,5 +93,6 @@ export default {
       },
     },
   },
-  plugins: [],
+  // `tablet:...` hanya aktif di booth tablet (class `tablet-ui`, lihat lib/tabletMode.ts).
+  plugins: [({ addVariant }) => addVariant("tablet", "html.tablet-ui &")],
 } satisfies Config;

@@ -285,7 +285,7 @@ export default function CameraSettings() {
                 ) : bridgeHealth.ok && bridgeHealth.engine && bridgeHealth.cameraConnected === false ? (
                   <span className="text-amber-300">● Bridge native aktif, tapi belum ada kamera Canon/Sony yang terdeteksi.{bridgeHealth.error ? ` ${bridgeHealth.error}.` : ""} Periksa kabel USB, nyalakan kamera, dan tutup EOS Utility / Imaging Edge.</span>
                 ) : bridgeHealth.ok && bridgeHealth.engine ? (
-                  <span className="text-emerald-300">● Bridge native aktif — {bridgeHealth.camera || "kamera"} terhubung ({bridgeHealth.engine === "sony" ? "Sony" : "Canon"} SDK)</span>
+                  <span className="text-emerald-300">● Bridge native aktif — {bridgeHealth.camera || "kamera"} terhubung ({bridgeHealth.engine?.startsWith("sony") ? "Sony" : "Canon"} SDK)</span>
                 ) : bridgeHealth.ok && bridgeHealth.digicamReachable && bridgeHealth.cameraConnected === false ? (
                   <span className="text-amber-300">● digiCamControl jalan, tapi kamera Canon tidak terdeteksi. Periksa kabel USB dan pastikan kamera menyala.</span>
                 ) : bridgeHealth.ok && bridgeHealth.digicamReachable ? (

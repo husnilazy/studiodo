@@ -7,6 +7,10 @@ import { LEGACY_ACCENTS, LEGACY_PALETTES, THEME_PRESETS, type ThemeMode } from "
 import { FONT_PAIRINGS, type FontPairingKey } from "./fontPairings";
 import type { CaptureLayoutId, IdleLayoutId, KioskStyleId, PackageLayoutId } from "./kioskStyles";
 
+import { buildThemeCss, fontFamilyOf, sanitizeBrandTheme, sanitizeCustomFonts, sanitizeScreenBackgrounds, type BrandTheme, type CustomFont, type ScreenBackgrounds } from "../../../server/lib/kioskTheme";
+
+import { sanitizeCaptureDesign, sanitizeIdleDesign, sanitizePackagesDesign, sanitizePaymentDesign, sanitizeResultDesign, sanitizeFrameDesign, sanitizeEditDesign, sanitizeOrientationDesign, sanitizeTutorialDesign, type ScreenDesign } from "../../../server/lib/screenDesign";
+
 export type CaptureVibe = "Electric" | "Cotton Candy" | "Ocean" | "Sunset" | "Mono";
 export type CameraMode = "webcam" | "tether";
 /** off = one camera (legacy path). alternate = photo 1 from the main camera, photo 2 from angle 2, and so on. dual = every shutter press takes both. */
@@ -145,7 +149,25 @@ export interface BoothConfig {
     download: boolean;
     print: boolean;
     mediaRecording: boolean;
+    /** The brand logo / name above the download QR on the result screen. */
+    resultBrand: boolean;
   };
+  /** Own button paints, shapes, cards and fonts on top of the style; empty = follow the style (see server/lib/kioskTheme.ts). */
+  brandTheme: BrandTheme;
+  customFonts: CustomFont[];
+  /** Per-screen backgrounds ("all" = every screen without its own). */
+  screenBackgrounds: ScreenBackgrounds;
+  /** The tenant's own photo session layout (UI Builder); null or disabled = the style's layout. */
+  captureDesign: ScreenDesign | null;
+  /** The same for the start screen, the package picker and the payment screen. */
+  idleDesign: ScreenDesign | null;
+  packagesDesign: ScreenDesign | null;
+  paymentDesign: ScreenDesign | null;
+  resultDesign: ScreenDesign | null;
+  frameDesign: ScreenDesign | null;
+  editDesign: ScreenDesign | null;
+  orientationDesign: ScreenDesign | null;
+  tutorialDesign: ScreenDesign | null;
   captureVibe: CaptureVibe;
   countdownSeconds: number;
   beepEnabled: boolean;
@@ -288,7 +310,20 @@ const DEFAULT_CONFIG: BoothConfig = {
     download: true,
     print: true,
     mediaRecording: true,
+    resultBrand: true,
   },
+  brandTheme: {},
+  customFonts: [],
+  screenBackgrounds: {},
+  captureDesign: null,
+  idleDesign: null,
+  packagesDesign: null,
+  paymentDesign: null,
+  resultDesign: null,
+  frameDesign: null,
+  editDesign: null,
+  orientationDesign: null,
+  tutorialDesign: null,
   captureVibe: "Electric",
   countdownSeconds: 3,
   beepEnabled: true,
@@ -361,11 +396,24 @@ function mergeConfig(config?: Partial<BoothConfig>): BoothConfig {
       if (olds.includes(String(config[key] ?? ""))) (config as Record<string, unknown>)[key] = DEFAULT_CONFIG[key];
     }
   }
+  const fonts = sanitizeCustomFonts(config?.customFonts ?? []);
   const tetherBridgeUrl = config?.tetherBridgeUrl?.replace(/^(https?:\/\/)(localhost|127\.0\.0\.1):5513\/?$/, "$1$2:5510") ?? DEFAULT_CONFIG.tetherBridgeUrl;
   return {
     ...DEFAULT_CONFIG,
     ...config,
     tetherBridgeUrl,
+    brandTheme: sanitizeBrandTheme(config?.brandTheme),
+    customFonts: fonts.ok ? fonts.fonts : [],
+    screenBackgrounds: sanitizeScreenBackgrounds(config?.screenBackgrounds),
+    captureDesign: sanitizeCaptureDesign(config?.captureDesign),
+    idleDesign: sanitizeIdleDesign(config?.idleDesign),
+    packagesDesign: sanitizePackagesDesign(config?.packagesDesign),
+    paymentDesign: sanitizePaymentDesign(config?.paymentDesign),
+    resultDesign: sanitizeResultDesign(config?.resultDesign),
+    frameDesign: sanitizeFrameDesign(config?.frameDesign),
+    editDesign: sanitizeEditDesign(config?.editDesign),
+    orientationDesign: sanitizeOrientationDesign(config?.orientationDesign),
+    tutorialDesign: sanitizeTutorialDesign(config?.tutorialDesign),
     // Older saved configs have no multi-camera fields: stay on the single-camera path.
     extraCameras: Array.isArray(config?.extraCameras) ? config.extraCameras.filter((c) => c && typeof c.id === "string") : [],
     multiCameraMode: config?.multiCameraMode === "alternate" || config?.multiCameraMode === "dual" ? config.multiCameraMode : "off",
@@ -517,6 +565,7 @@ export async function syncBoothConfigFromServer(): Promise<{ hadServerConfig: bo
       if (!DEVICE_LOCAL_KEYS.includes(key as keyof BoothConfig)) patch[key] = value;
     }
   }
+  if (design?.customFonts) savedFontsSignature = fontsSignature(design.customFonts);
   if (remote.kioskFlow) patch.kioskFlow = remote.kioskFlow;
   // What is special about THIS booth (Admin -> Kiosk -> Pengaturan booth) wins over the tenant's main settings on this device.
   const booth = remote.boothOverrides && typeof remote.boothOverrides === "object" ? (remote.boothOverrides as Record<string, unknown>) : {};
@@ -536,6 +585,29 @@ export async function syncBoothConfigFromServer(): Promise<{ hadServerConfig: bo
 
 let pushTimer: ReturnType<typeof setTimeout> | null = null;
 
+// Font files are big and the server keeps what a save leaves out, so they are only uploaded after they changed.
+const fontsSignature = (fonts: unknown) => (Array.isArray(fonts) ? (fonts as CustomFont[]).map((f) => `${f.id}:${f.name}:${f.dataUrl.length}`).join("|") : "");
+let savedFontsSignature = "";
+
+function withStoredUrls(current: ScreenBackgrounds, sent: ScreenBackgrounds, stored: ScreenBackgrounds): ScreenBackgrounds {
+  const next: ScreenBackgrounds = { ...current };
+  for (const screen of Object.keys(stored) as (keyof ScreenBackgrounds)[]) {
+    const now = next[screen];
+    if (now?.url?.startsWith("data:") && now.url === sent?.[screen]?.url) next[screen] = { ...now, url: stored[screen]?.url };
+  }
+  return next;
+}
+
+function withStoredImages(current: ScreenDesign | null, sent: ScreenDesign | null, stored: ScreenDesign): ScreenDesign | null {
+  if (!current) return current;
+  const swap = (orientation: "landscape" | "portrait") =>
+    current[orientation].map((block) => {
+      if (!block.image?.startsWith("data:") || block.image !== sent?.[orientation].find((b) => b.id === block.id)?.image) return block;
+      return { ...block, image: stored[orientation].find((b) => b.id === block.id)?.image };
+    });
+  return { ...current, landscape: swap("landscape"), portrait: swap("portrait") };
+}
+
 /** Uploads this device's design to the server right now (admin only). */
 export async function pushConfigNow(): Promise<boolean> {
   if (pushTimer) { clearTimeout(pushTimer); pushTimer = null; }
@@ -546,14 +618,24 @@ export async function pushConfigNow(): Promise<boolean> {
   for (const [key, value] of Object.entries(config)) {
     if (!DEVICE_LOCAL_KEYS.includes(key as keyof BoothConfig) && !boothOverriddenKeys.has(key) && !EVENT_SERVER_KEYS.has(key) && !eventBrandingKeys.has(key)) body[key] = value;
   }
+  const sentFonts = fontsSignature(body.customFonts);
+  if (sentFonts === savedFontsSignature) delete body.customFonts;
   useConfigSync.setState({ status: "saving", message: undefined });
   try {
     const result = await api.saveKioskConfig(body);
+    savedFontsSignature = sentFonts;
     // The server moved uploaded images to file storage: swap our multi-MB data: URIs for the real URLs.
     const images = result?.images ?? {};
     if (Object.keys(images).length > 0) {
+      const patch = { ...images } as Partial<BoothConfig>;
+      // Only swap the pictures that were uploaded: the admin may have changed other backgrounds while this save was running.
+      if (patch.screenBackgrounds) patch.screenBackgrounds = withStoredUrls(useBoothConfig.getState().config.screenBackgrounds, config.screenBackgrounds as ScreenBackgrounds, patch.screenBackgrounds);
+      for (const key of ["captureDesign", "idleDesign", "packagesDesign", "paymentDesign", "resultDesign", "frameDesign", "editDesign", "orientationDesign", "tutorialDesign"] as const) {
+        const stored = patch[key];
+        if (stored) patch[key] = withStoredImages(useBoothConfig.getState().config[key], config[key] as ScreenDesign | null, stored);
+      }
       applyingRemote = true;
-      try { useBoothConfig.getState().update(images as Partial<BoothConfig>); } finally { applyingRemote = false; }
+      try { useBoothConfig.getState().update(patch); } finally { applyingRemote = false; }
     }
     useConfigSync.setState({ status: "saved" });
     return true;
@@ -602,6 +684,18 @@ export function applyThemePreset(mode: ThemeMode) {
   useBoothConfig.getState().update({ themeMode: mode, ...THEME_PRESETS[mode] });
 }
 
+function applyBrandCss(css: string) {
+  let style = document.getElementById("studiodo-brand-theme") as HTMLStyleElement | null;
+  if (!style) {
+    if (!css) return;
+    style = document.createElement("style");
+    style.id = "studiodo-brand-theme";
+    document.head.appendChild(style);
+  }
+  if (style.textContent !== css) style.textContent = css;
+  document.documentElement.toggleAttribute("data-brand-theme", Boolean(css));
+}
+
 /** Apply accent color / font as CSS variables so every custom-styled screen picks it up live. */
 export function applyThemeToDocument(config: BoothConfig) {
   const root = document.documentElement;
@@ -611,8 +705,11 @@ export function applyThemeToDocument(config: BoothConfig) {
   root.style.setProperty("--kiosk-text", config.textColor);
   root.style.setProperty("--kiosk-muted", config.mutedTextColor);
   const pairing = FONT_PAIRINGS[config.fontPairing] ?? FONT_PAIRINGS.studiodo;
-  root.style.setProperty("--font-display", pairing.display);
-  root.style.setProperty("--font-body", pairing.body);
+  // The tenant's own font files win over the pairing, but only while that font is still in the list.
+  const own = (id?: string) => (id && config.customFonts?.some((f) => f.id === id) ? `"${fontFamilyOf(id)}"` : null);
+  root.style.setProperty("--font-display", own(config.brandTheme?.fontDisplay) ?? pairing.display);
+  root.style.setProperty("--font-body", own(config.brandTheme?.fontBody) ?? pairing.body);
+  applyBrandCss(buildThemeCss(config.brandTheme, config.customFonts));
   root.dataset.themeMode = config.themeMode ?? "light";
   root.dataset.kioskStyle = config.kioskStyle ?? "default";
   root.dataset.buttonStyle = config.buttonStyle;

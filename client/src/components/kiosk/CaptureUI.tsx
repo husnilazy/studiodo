@@ -131,11 +131,12 @@ export function SlotFullPopup({ show, kind, slots, remaining, busy, busyLabel, o
 
 /** The shutter: a thin ring and a line camera icon, no filled disc. Position comes from the wrapper, so pressing it only
  *  scales the button in place. While counting down it only dims: the big number on the live view IS the countdown. */
-export function ShutterButton({ onClick, disabled, countdown, focusing, styleId }: { onClick: () => void; disabled: boolean; countdown: number | null; focusing: boolean; styleId: KioskStyleId }) {
+/** `solid`: a big filled button that sits beside the picture instead of floating on it (tablet layout). */
+export function ShutterButton({ onClick, disabled, countdown, focusing, styleId, solid = false }: { onClick: () => void; disabled: boolean; countdown: number | null; focusing: boolean; styleId: KioskStyleId; solid?: boolean }) {
   const bold = styleId === "fun" || styleId === "playful";
   const counting = countdown !== null;
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-4 z-30 flex justify-center">
+    <div className={`pointer-events-none flex justify-center ${solid ? "shrink-0 py-1" : "absolute inset-x-0 bottom-4 z-30"}`}>
       <motion.button
         type="button"
         onClick={onClick}
@@ -144,11 +145,13 @@ export function ShutterButton({ onClick, disabled, countdown, focusing, styleId 
         animate={styleId === "fun" && !counting && !disabled ? { y: [0, -6, 0], rotate: [0, -3, 3, 0] } : { y: 0, rotate: 0 }}
         transition={styleId === "fun" && !counting ? { duration: 1.6, repeat: Infinity, repeatDelay: 0.6 } : { duration: 0.2 }}
         aria-label="Ambil foto"
-        className={`pointer-events-auto flex h-[4.5rem] w-[4.5rem] items-center justify-center rounded-full bg-black/20 text-white backdrop-blur-sm transition-opacity disabled:cursor-not-allowed sm:h-20 sm:w-20 ${
-          bold ? "border-[4px] border-white shadow-[0_4px_0_rgba(0,0,0,0.55)]" : "border-2 border-white/90"
+        className={`k-shutter pointer-events-auto flex items-center justify-center rounded-full transition-opacity disabled:cursor-not-allowed ${
+          solid
+            ? "h-[104px] w-[104px] border-[6px] border-white bg-accent text-on-accent shadow-xl ring-2 ring-accent"
+            : `h-[4.5rem] w-[4.5rem] bg-black/20 text-white backdrop-blur-sm sm:h-20 sm:w-20 ${bold ? "border-[4px] border-white shadow-[0_4px_0_rgba(0,0,0,0.55)]" : "border-2 border-white/90"}`
         } ${counting ? "opacity-30" : disabled ? "opacity-50" : ""} ${focusing ? "animate-pulse" : ""}`}
       >
-        <svg viewBox="0 0 24 24" className="h-8 w-8 drop-shadow sm:h-9 sm:w-9" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+        <svg viewBox="0 0 24 24" className={solid ? "h-11 w-11" : "h-8 w-8 drop-shadow sm:h-9 sm:w-9"} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
           <path d="M4 8h3l1.5-2h7L17 8h3a1 1 0 011 1v9a1 1 0 01-1 1H4a1 1 0 01-1-1V9a1 1 0 011-1z" />
           <circle cx="12" cy="13" r="3.4" />
         </svg>
@@ -176,7 +179,7 @@ export function FilterControl({ filter, onPick, order, labels, css, open, setOpe
           </motion.div>
         )}
       </AnimatePresence>
-      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="pointer-events-auto flex items-center gap-2 rounded-full border border-white/25 bg-black/35 px-3.5 py-2 text-xs font-semibold text-white backdrop-blur-md">
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="pointer-events-auto flex items-center gap-2 rounded-full border border-white/25 bg-black/35 px-3.5 py-2 text-xs font-semibold text-white backdrop-blur-md tablet:min-h-[48px] tablet:px-5 tablet:text-sm">
         <Icon name="sparkles" className="h-4 w-4" /> Filter{filter !== "normal" ? ` · ${labels[filter]}` : ""}
       </button>
     </div>

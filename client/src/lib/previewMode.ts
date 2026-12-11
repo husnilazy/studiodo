@@ -22,7 +22,10 @@ export const IS_KIOSK_PREVIEW = (() => {
   }
 })();
 
-export type PreviewStage = "idle" | "packages" | "orientation" | "payment" | "frame" | "capture" | "preview" | "result";
+/** The preview frame is the UI Builder's canvas: nothing may start by itself while the admin is arranging the screen. */
+export const IS_DESIGNER_PREVIEW = IS_KIOSK_PREVIEW && new URLSearchParams(window.location.search).has("designer");
+
+export type PreviewStage = "idle" | "tutorial" | "packages" | "orientation" | "payment" | "frame" | "capture" | "preview" | "result";
 
 export const PREVIEW_MESSAGE = "studiodo-kiosk-preview-goto";
 /** parent → frame: the design being edited right now (applied instantly, nothing is saved from inside the frame). */
@@ -47,6 +50,7 @@ export const ROUTE_STAGE: Record<string, PreviewStage> = {
 
 const STAGE_ROUTE: Record<PreviewStage, string> = {
   idle: "/",
+  tutorial: "/tutorial",
   packages: "/paket",
   orientation: "/orientasi",
   payment: "/bayar",
@@ -70,18 +74,8 @@ const MOCK_RESPONSE = {
   stripUrl: "",
 };
 
-function samplePhoto(index: number) {
-  const palettes = [["#fbc2eb", "#a6c1ee"], ["#fddb92", "#d1fdff"], ["#a1c4fd", "#c2e9fb"], ["#ffecd2", "#fcb69f"], ["#d4fc79", "#96e6a1"], ["#e0c3fc", "#8ec5fc"]];
-  const [from, to] = palettes[index % palettes.length];
-  const canvas = document.createElement("canvas");
-  canvas.width = 600;
-  canvas.height = 800;
-  const ctx = canvas.getContext("2d")!;
-  const gradient = ctx.createLinearGradient(0, 0, 600, 800);
-  gradient.addColorStop(0, from);
-  gradient.addColorStop(1, to);
-  ctx.fillStyle = gradient;
-  ctx.fillRect(0, 0, 600, 800);
+/** Draws one sample person inside a 600×800 box. */
+function drawAvatar(ctx: CanvasRenderingContext2D, index: number) {
   // a flat vector avatar (hair, face, shoulders) instead of a grey silhouette, so the sample strips look like real portraits
   const skins = ["#f2c7a5", "#d9a077", "#8d5a3b", "#f6d2b8", "#c68a5e", "#e8b48f"];
   const hairs = ["#2b1d16", "#5a3a22", "#1c1c28", "#a9552a", "#3b2a4a", "#161616"];
@@ -125,6 +119,55 @@ function samplePhoto(index: number) {
   ctx.arc(238, 442, 17, 0, Math.PI * 2);
   ctx.arc(362, 442, 17, 0, Math.PI * 2);
   ctx.fill();
+}
+
+/** A stand-in 3:2 live view (the DSLR's shape) for places without a usable camera, e.g. the tablet preview. */
+function sampleCameraStream() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 1056;
+  canvas.height = 704;
+  const ctx = canvas.getContext("2d")!;
+  const draw = () => {
+    const sway = Math.sin(Date.now() / 700) * 6;
+    const wall = ctx.createLinearGradient(0, 0, 1056, 704);
+    wall.addColorStop(0, "#8d86c9");
+    wall.addColorStop(1, "#e3a9b4");
+    ctx.fillStyle = wall;
+    ctx.fillRect(0, 0, 1056, 704);
+    [{ index: 1, x: 170, y: 90 }, { index: 0, x: 470, y: 60 }].forEach((person, i) => {
+      ctx.save();
+      ctx.translate(person.x + (i ? -sway : sway), person.y);
+      ctx.scale(0.8, 0.8);
+      drawAvatar(ctx, person.index);
+      ctx.restore();
+    });
+    ctx.fillStyle = "rgba(0,0,0,0.45)";
+    ctx.font = "600 24px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("Contoh live view (3:2)", 528, 40);
+  };
+  draw();
+  const stream = canvas.captureStream(15);
+  const timer = window.setInterval(() => {
+    if (stream.getTracks().every((track) => track.readyState === "ended")) window.clearInterval(timer);
+    else draw();
+  }, 66);
+  return stream;
+}
+
+function samplePhoto(index: number) {
+  const palettes = [["#fbc2eb", "#a6c1ee"], ["#fddb92", "#d1fdff"], ["#a1c4fd", "#c2e9fb"], ["#ffecd2", "#fcb69f"], ["#d4fc79", "#96e6a1"], ["#e0c3fc", "#8ec5fc"]];
+  const [from, to] = palettes[index % palettes.length];
+  const canvas = document.createElement("canvas");
+  canvas.width = 600;
+  canvas.height = 800;
+  const ctx = canvas.getContext("2d")!;
+  const gradient = ctx.createLinearGradient(0, 0, 600, 800);
+  gradient.addColorStop(0, from);
+  gradient.addColorStop(1, to);
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, 600, 800);
+  drawAvatar(ctx, index);
   ctx.fillStyle = "rgba(0,0,0,0.35)";
   ctx.font = "600 44px sans-serif";
   ctx.textAlign = "center";
@@ -147,7 +190,7 @@ async function pickPackage(): Promise<Package> {
 
 export async function seedStage(stage: PreviewStage) {
   const session = useKioskSession.getState();
-  if (stage === "idle" || stage === "packages") {
+  if (stage === "idle" || stage === "tutorial" || stage === "packages") {
     session.resetSession();
     return;
   }
@@ -171,6 +214,37 @@ const SAMPLE_PACKAGES = [
   { id: "preview-package-2", name: "Paket Seru", price: "60000", photoCount: 4, hasGif: true, hasVideo: false, hasStopMotion: false, extraPrints: [], description: "4 foto + GIF animasi" },
   { id: "preview-package-3", name: "Paket Lengkap", price: "95000", photoCount: 6, hasGif: true, hasVideo: true, hasStopMotion: true, extraPrints: [], description: "6 foto + GIF + video" },
 ];
+
+/** A frame overlay with see-through photo windows, drawn on the spot. */
+function sampleFrame(id: string, name: string, orientation: "portrait" | "landscape", color: string, category: string, slots: { x: number; y: number; w: number; h: number }[]) {
+  const canvas = document.createElement("canvas");
+  canvas.width = orientation === "portrait" ? 400 : 600;
+  canvas.height = orientation === "portrait" ? 600 : 400;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = color;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  for (const slot of slots) ctx.clearRect(slot.x * canvas.width, slot.y * canvas.height, slot.w * canvas.width, slot.h * canvas.height);
+  ctx.fillStyle = "rgba(255,255,255,0.92)";
+  ctx.font = "700 26px sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText(name, canvas.width / 2, canvas.height - 18);
+  return { id, kind: "template" as const, name, orientation, category, slots, canvasWidth: canvas.width, canvasHeight: canvas.height, imageUrl: canvas.toDataURL("image/png"), outputPreset: "4r" };
+}
+
+function sampleFrames(orientation: string) {
+  const stack = [0, 1, 2].map((i) => ({ x: 0.07, y: 0.04 + i * 0.29, w: 0.86, h: 0.27 }));
+  const grid = [0, 1, 2, 3].map((i) => ({ x: 0.06 + (i % 2) * 0.45, y: 0.05 + Math.floor(i / 2) * 0.43, w: 0.43, h: 0.41 }));
+  const wideGrid = [0, 1, 2].map((i) => ({ x: 0.04 + i * 0.315, y: 0.12, w: 0.29, h: 0.68 }));
+  if (orientation === "landscape") {
+    return [sampleFrame("sample-land-1", "Contoh Lanskap", "landscape", "#0f766e", "minimal", wideGrid), sampleFrame("sample-land-2", "Contoh Pesta", "landscape", "#be185d", "birthday", wideGrid)];
+  }
+  return [
+    sampleFrame("sample-port-1", "Contoh Putih", "portrait", "#334155", "minimal", stack),
+    sampleFrame("sample-port-2", "Contoh Kotak", "portrait", "#7c3aed", "minimal", grid),
+    sampleFrame("sample-port-3", "Contoh Pesta", "portrait", "#be185d", "birthday", stack),
+    sampleFrame("sample-port-4", "Contoh Hangat", "portrait", "#b45309", "birthday", grid),
+  ];
+}
 
 /** Called once from main.tsx when the app was opened as a preview frame. */
 export function installKioskPreview() {
@@ -202,9 +276,22 @@ export function installKioskPreview() {
         })
         .catch(() => new Response(JSON.stringify(SAMPLE_PACKAGES), { status: 200, headers: { "Content-Type": "application/json" } }));
     }
+    if (isApi && method === "GET" && /\/frames\?orientation=/.test(url)) {
+      const sample = () => new Response(JSON.stringify(sampleFrames(url.includes("landscape") ? "landscape" : "portrait")), { status: 200, headers: { "Content-Type": "application/json" } });
+      return realFetch(input, init)
+        .then(async (response) => {
+          const list = response.ok ? await response.clone().json().catch(() => null) : null;
+          return Array.isArray(list) && list.length > 0 ? response : sample();
+        })
+        .catch(sample);
+    }
     return realFetch(input, init);
   };
   window.print = () => undefined;
+
+  if (new URLSearchParams(window.location.search).has("sampleCamera") && navigator.mediaDevices) {
+    navigator.mediaDevices.getUserMedia = async () => sampleCameraStream();
+  }
 
   window.addEventListener("message", (event) => {
     const data = event.data as { type?: string; stage?: PreviewStage; config?: Partial<BoothConfig> } | null;

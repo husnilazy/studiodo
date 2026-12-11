@@ -14,13 +14,15 @@ import AdminPlaceholder from "@/pages/AdminPlaceholder";
 import ShareGallery from "@/pages/ShareGallery";
 import AdminDashboard from "@/pages/AdminDashboard";
 import FrameManagement from "@/pages/FrameManagement";
+import CustomFrames from "@/pages/CustomFrames";
 import AdminAuthGate from "@/components/AdminAuthGate";
 import KioskPairing from "@/pages/KioskPairing";
 import PhoneEntry from "@/pages/PhoneEntry";
 import SuperadminDashboard from "@/pages/SuperadminDashboard";
 import ScreenBuilder from "@/pages/ScreenBuilder";
+import ScreenDesigner from "@/pages/ScreenDesigner";
+import { SCREEN_SPECS, type DesignScreen } from "../../server/lib/screenDesign";
 import BuilderFrame from "@/pages/BuilderFrame";
-import { AnimatePresence, motion } from "framer-motion";
 import { useEffect, useRef, useState } from "react";
 import { useKioskSession } from "@/lib/sessionStore";
 import { clearKioskPairing, getDeviceToken, getHardwareDeviceId, isKioskPaired, setBoundDeviceId, setDeviceToken } from "@/lib/apiConfig";
@@ -116,15 +118,9 @@ function AnimatedRoutes() {
   // therefore animate opacity/position only; the customer-facing kiosk screens keep the soft blur.
   const dashboard = location.startsWith("/admin") || location.startsWith("/superadmin");
   return (
-    <AnimatePresence mode="wait">
-      <motion.div
-        key={location}
-        className="h-full w-full"
-        initial={dashboard ? { opacity: 0, y: 10 } : { opacity: 0, y: 10, filter: "blur(3px)" }}
-        animate={dashboard ? { opacity: 1, y: 0 } : { opacity: 1, y: 0, filter: "blur(0px)" }}
-        exit={dashboard ? { opacity: 0, y: -8 } : { opacity: 0, y: -8, filter: "blur(3px)" }}
-        transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-      >
+    // Enter animation in CSS only. An exit-then-enter wrapper (AnimatePresence mode "wait") stalled on quick navigation and left
+    // the new page fully transparent: a blank screen until the next click. See lib/pageTransitions.test.ts.
+      <div key={location} className={`h-full w-full ${dashboard ? "view-in" : "view-in-soft"}`}>
         <Switch>
           <Route path="/" component={Idle} />
           <Route path="/tutorial" component={Tutorial} />
@@ -138,7 +134,9 @@ function AnimatedRoutes() {
           <Route path="/admin">{() => <AdminAuthGate><AdminDashboard /></AdminAuthGate>}</Route>
           <Route path="/admin/customers">{() => { window.location.hash = "#/admin"; return null; }}</Route>
           <Route path="/admin/frames">{() => <AdminAuthGate><FrameManagement /></AdminAuthGate>}</Route>
+          <Route path="/admin/custom-frames">{() => <AdminAuthGate><CustomFrames /></AdminAuthGate>}</Route>
           <Route path="/admin/customizer">{() => { window.location.hash = "#/admin"; return null; }}</Route>
+          <Route path="/admin/ui-builder/:screen?">{(params) => { const screen: DesignScreen = params.screen && Object.prototype.hasOwnProperty.call(SCREEN_SPECS, params.screen) ? (params.screen as DesignScreen) : "idle"; return <AdminAuthGate><ScreenDesigner key={screen} screen={screen} /></AdminAuthGate>; }}</Route>
           <Route path="/admin/screen-builder/:screenKey">{(params) => <AdminAuthGate><ScreenBuilder screenKey={params.screenKey} /></AdminAuthGate>}</Route>
           <Route path="/__builder/:screenKey">{(params) => (IS_KIOSK_PREVIEW ? <BuilderFrame screenKey={params.screenKey} /> : null)}</Route>
           <Route path="/superadmin" component={SuperadminDashboard} />
@@ -148,8 +146,7 @@ function AnimatedRoutes() {
             <div className="flex h-full items-center justify-center text-muted">Halaman tidak ditemukan</div>
           </Route>
         </Switch>
-      </motion.div>
-    </AnimatePresence>
+      </div>
   );
 }
 

@@ -16,7 +16,10 @@ import { ScreenLayoutBoundary } from "@/lib/screenBuilder/ScreenLayoutBoundary";
 import { usePositionableContext } from "@/lib/screenBuilder/PositionableContext";
 import Positionable from "@/components/Positionable";
 import ZoomableImageModal from "@/components/ZoomableImageModal";
-import { IS_KIOSK_PREVIEW } from "@/lib/previewMode";
+import { IS_DESIGNER_PREVIEW, IS_KIOSK_PREVIEW } from "@/lib/previewMode";
+import { isTabletUi } from "@/lib/tabletMode";
+import FreeCaptureLayout from "@/components/kiosk/FreeCaptureLayout";
+import { useDesignOrientation } from "@/components/kiosk/FreeBlocks";
 import Spinner from "@/components/Spinner";
 import StepProgress from "@/components/kiosk/StepProgress";
 import { Icon } from "@/components/kiosk/Icons";
@@ -177,7 +180,7 @@ export default function SesiFoto() {
   const angle2ReadyRef = useRef(false);
   angle2ReadyRef.current = angle2Ready;
 
-  const videoRef = useRef<HTMLVideoElement>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   // Per-slot clip storage — index matches photoUrls/currentSlot. GIF frames
   // are kept as raw pixel data (needed to recomposite at combine time);
@@ -190,7 +193,7 @@ export default function SesiFoto() {
   const [zoom, setZoom] = useState(1);
   const zoomRef = useRef(1);
   zoomRef.current = zoom;
-  const [autoMode, setAutoMode] = useState(Boolean(config.autoCaptureEnabled));
+  const [autoMode, setAutoMode] = useState(!IS_DESIGNER_PREVIEW && Boolean(config.autoCaptureEnabled));
   // Clips are recorded while the countdown runs, so the last one is still going when the session completes —
   // combine waits on these before it builds the GIF/video, and slotClipMsRef remembers each clip's length.
   const pendingClipsRef = useRef<Promise<void>[]>([]);
@@ -219,7 +222,7 @@ export default function SesiFoto() {
   });
   // The customer picks "Otomatis" or "Manual" BEFORE the first shot, so the booth never starts countdowns by itself unannounced.
   // A retake / returning to this screen with shots already taken keeps the earlier choice and skips the question.
-  const [modeChosen, setModeChosen] = useState(() => retakeTarget !== null || useKioskSession.getState().photoUrls.some(Boolean));
+  const [modeChosen, setModeChosen] = useState(() => IS_DESIGNER_PREVIEW || retakeTarget !== null || useKioskSession.getState().photoUrls.some(Boolean));
   const retakeTargetRef = useRef<number | null>(retakeTarget);
   retakeTargetRef.current = retakeTarget;
   // A retake after leaving this screen starts with no local clips, so re-merging would replace the earlier GIF/video with a partial one.
@@ -263,7 +266,13 @@ export default function SesiFoto() {
   // ends up whatever shape the panel happens to be, exactly the original
   // bug. Measuring the panel and computing concrete pixel dimensions in JS
   // sidesteps that CSS sizing conflict entirely.
+  const designOrientation = useDesignOrientation();
   const previewContainerRef = useRef<HTMLDivElement>(null);
+  // Tablet side panel: on short screens the photo tiles scroll, so keep the one being filled in view.
+  const tileGridRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    tileGridRef.current?.children[currentSlot]?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [currentSlot]);
   const [previewSize, setPreviewSize] = useState<{ width: number; height: number } | null>(null);
   const reportLiveAspect = (width: number, height: number) => {
     if (!width || !height) return;
@@ -325,7 +334,7 @@ export default function SesiFoto() {
       setRemainingSeconds(0);
       return;
     }
-    beginSessionTimer(); // normally already started by the payment (markPaid); only starts here if this screen was reached without one
+    if (!IS_DESIGNER_PREVIEW) beginSessionTimer(); // normally already started by the payment (markPaid); only starts here if this screen was reached without one
     const tick = () => {
       const startedAt = useKioskSession.getState().sessionStartedAt;
       const elapsed = startedAt ? Math.floor((Date.now() - startedAt) / 1000) : 0;
@@ -1385,7 +1394,11 @@ export default function SesiFoto() {
         </div>
       ) : (
         <video
-          ref={videoRef}
+          // The element is new whenever the screen switches layout (a design published or switched off): give it the stream again.
+          ref={(element) => {
+            videoRef.current = element;
+            if (element && streamRef.current && element.srcObject !== streamRef.current) element.srcObject = streamRef.current;
+          }}
           autoPlay
           playsInline
           muted
@@ -1425,9 +1438,9 @@ export default function SesiFoto() {
   const zoomLocked = countdown !== null || capturing;
   const zoomControl = (
     <div className="flex items-center gap-0.5 rounded-full border border-white/25 bg-black/40 p-1 text-white backdrop-blur-md" role="group" aria-label="Zoom kamera">
-      <button type="button" onClick={() => setZoom((z) => clampZoom(z - ZOOM_STEP))} disabled={zoomLocked || zoom <= ZOOM_MIN} aria-label="Zoom out" className="flex h-8 w-8 items-center justify-center rounded-full text-lg font-semibold leading-none transition hover:bg-white/15 disabled:opacity-35">−</button>
+      <button type="button" onClick={() => setZoom((z) => clampZoom(z - ZOOM_STEP))} disabled={zoomLocked || zoom <= ZOOM_MIN} aria-label="Zoom out" className="flex h-8 w-8 items-center justify-center rounded-full text-lg font-semibold leading-none transition hover:bg-white/15 disabled:opacity-35 tablet:h-11 tablet:w-11 tablet:text-2xl">−</button>
       <button type="button" onClick={() => setZoom(1)} disabled={zoomLocked || zoom === 1} aria-label="Reset zoom" title="Reset zoom" className="min-w-[3rem] px-1 text-center text-xs font-semibold tabular-nums disabled:opacity-100">{zoom.toFixed(2).replace(/\.?0+$/, "")}×</button>
-      <button type="button" onClick={() => setZoom((z) => clampZoom(z + ZOOM_STEP))} disabled={zoomLocked || zoom >= ZOOM_MAX} aria-label="Zoom in" className="flex h-8 w-8 items-center justify-center rounded-full text-lg font-semibold leading-none transition hover:bg-white/15 disabled:opacity-35">+</button>
+      <button type="button" onClick={() => setZoom((z) => clampZoom(z + ZOOM_STEP))} disabled={zoomLocked || zoom >= ZOOM_MAX} aria-label="Zoom in" className="flex h-8 w-8 items-center justify-center rounded-full text-lg font-semibold leading-none transition hover:bg-white/15 disabled:opacity-35 tablet:h-11 tablet:w-11 tablet:text-2xl">+</button>
     </div>
   );
 
@@ -1436,7 +1449,7 @@ export default function SesiFoto() {
       type="button"
       onClick={() => useKioskSession.getState().setMirrorLiveView(!useKioskSession.getState().mirrorLiveView)}
       aria-pressed={mirrorLiveView}
-      className="flex items-center gap-2 rounded-full border border-white/25 bg-black/40 px-3.5 py-2 text-xs font-semibold text-white backdrop-blur-md transition hover:bg-black/60"
+      className="flex items-center gap-2 rounded-full border border-white/25 bg-black/40 px-3.5 py-2 text-xs font-semibold text-white backdrop-blur-md transition hover:bg-black/60 tablet:min-h-[52px] tablet:px-5 tablet:text-sm"
     >
       <Icon name="mirror" className="h-4 w-4" />
       {mirrorLiveView ? "Mirror" : "Mirror off"}
@@ -1455,12 +1468,12 @@ export default function SesiFoto() {
   );
 
   // One photo slot. The "just captured" confirmation lives HERE (a check pops on the slot), not in a toast.
-  const renderSlot = (index: number, variant: "rail" | "float") => {
+  const renderSlot = (index: number, variant: "rail" | "float" | "tile" | "fill") => {
     const photoUrl = photoUrls[index];
     const isCurrent = index === currentSlot;
     const isRetaking = retakeTarget === index;
     const justCaptured = capturedSlot === index;
-    const size = variant === "float" ? "h-[4.25rem] w-[3.25rem] sm:h-24 sm:w-[4.5rem]" : "h-[5.5rem] w-[4.25rem] landscape:h-auto landscape:w-full landscape:aspect-[3/4]";
+    const size = variant === "fill" ? "h-full w-full" : variant === "tile" ? `w-full ${totalPhotos <= 3 ? "aspect-[8/5]" : "aspect-square"} portrait:aspect-[4/3]` : variant === "float" ? "h-[4.25rem] w-[3.25rem] sm:h-24 sm:w-[4.5rem]" : "h-[5.5rem] w-[4.25rem] landscape:h-auto landscape:w-full landscape:aspect-[3/4]";
     return (
       <motion.div
         key={index}
@@ -1476,7 +1489,7 @@ export default function SesiFoto() {
               <img src={photoUrl} alt={`Hasil foto ${index + 1}`} className="block h-full w-full object-cover" style={{ transform: mirrorLiveView ? "scaleX(-1)" : undefined }} />
             </button>
             {config.features.retake && (
-              <button type="button" onClick={() => retake(index)} disabled={countdown !== null || capturing} className={`flex shrink-0 items-center justify-center gap-1 py-1.5 text-[0.625rem] font-bold transition disabled:opacity-50 ${isRetaking ? "bg-amber-400 text-black" : "bg-black/75 text-white hover:bg-accent"}`}>
+              <button type="button" onClick={() => retake(index)} disabled={countdown !== null || capturing} className={`flex shrink-0 items-center justify-center gap-1 py-1.5 text-[0.625rem] font-bold transition disabled:opacity-50 tablet:min-h-[40px] tablet:text-xs ${isRetaking ? "bg-amber-400 text-black" : "bg-black/75 text-white hover:bg-accent"}`}>
                 <IconRefreshSmall className="h-3 w-3" /> {isRetaking ? "Diganti…" : "Ganti"}
               </button>
             )}
@@ -1599,16 +1612,20 @@ export default function SesiFoto() {
       <FilterControl filter={filter} onPick={(key) => setFilter(key as CameraFilter)} order={FILTER_ORDER} labels={FILTER_LABELS} css={FILTER_CSS} open={showFilters} setOpen={setShowFilters} className={className} />
     ) : null;
 
-  const statusChips = (
-    <div className="flex flex-wrap items-center gap-2">
-      <div className="flex items-center rounded-full border border-fg/15 bg-black/30 p-0.5 text-xs font-semibold backdrop-blur-md" role="group" aria-label="Mode jepret">
-        {([[true, "Otomatis"], [false, "Manual"]] as const).map(([value, label]) => (
-          <button key={label} type="button" onClick={() => setAutoMode(value)} disabled={countdown !== null || capturing} aria-pressed={autoMode === value} className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 transition disabled:opacity-60 ${autoMode === value ? "bg-accent text-on-accent shadow" : "text-fg/70 hover:text-fg"}`}>
-            {value && autoMode && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" />}
-            {label}
-          </button>
-        ))}
-      </div>
+  // `wide` = the tablet side panel: full width with finger-sized buttons.
+  const modeSwitch = (wide = false) => (
+    <div className={`flex items-center rounded-full border border-fg/15 p-0.5 font-semibold backdrop-blur-md ${wide ? "w-full shrink-0 bg-fg/[0.06] text-sm" : "bg-black/30 text-xs"}`} role="group" aria-label="Mode jepret">
+      {([[true, "Otomatis"], [false, "Manual"]] as const).map(([value, label]) => (
+        <button key={label} type="button" onClick={() => setAutoMode(value)} disabled={countdown !== null || capturing} aria-pressed={autoMode === value} className={`flex items-center gap-1.5 rounded-full transition disabled:opacity-60 ${wide ? "min-h-[48px] flex-1 justify-center px-2" : "px-3 py-1.5"} ${autoMode === value ? "bg-accent text-on-accent shadow" : "text-fg/70 hover:text-fg"}`}>
+          {value && autoMode && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" />}
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+
+  const counterChips = (
+    <>
       <span className="k-chip k-chip-accent !text-sm"><Icon name="camera" className="h-4 w-4" />{Math.min(currentSlot + 1, totalPhotos)} / {totalPhotos}</span>
       {eventTimerEnabled && (
         <span className={`k-chip !text-sm ${remainingSeconds < 30 ? "!border-red-400/40 !bg-red-500/10 !text-red-500" : ""}`}>
@@ -1616,8 +1633,61 @@ export default function SesiFoto() {
           {Math.floor(remainingSeconds / 60)}:{String(remainingSeconds % 60).padStart(2, "0")}
         </span>
       )}
+    </>
+  );
+
+  const statusChips = (
+    <div className="flex flex-wrap items-center gap-2">
+      {modeSwitch()}
+      {counterChips}
     </div>
   );
+
+  // =================================================================================================================
+  // The tenant's own layout (UI Builder) wins over every built-in one.
+  // =================================================================================================================
+  const design = config.captureDesign;
+  if (design?.enabled) {
+    const allTaken = sessionComplete && retakeTarget === null;
+    const nextState = !slotPopupDismissed || retakeTarget !== null ? null : allTaken ? "all" : canFinishEarly ? "early" : null;
+    return (
+      <ScreenLayoutBoundary screenKey="capture">
+        <div className="kinetic-page kinetic-page-session relative h-full min-h-0 w-full overflow-hidden">
+          {modeChooser}
+          <FreeCaptureLayout
+            design={design}
+            orientation={designOrientation}
+            theme={config.brandTheme}
+            liveSurface={liveSurface}
+            liveOverlay={
+              <>
+                {retakeBanner}
+                {captureNotice && <p className="pointer-events-none absolute inset-x-0 bottom-3 z-30 mx-auto w-fit max-w-[90%] rounded-full bg-black/70 px-4 py-2 text-center text-sm text-amber-300">{captureNotice}</p>}
+                {popup}
+              </>
+            }
+            flash={flash}
+            photoCount={totalPhotos}
+            renderPhoto={(index) => renderSlot(index, "fill")}
+            photoGridRef={tileGridRef}
+            headline={config.captureHeadline || "Sesi Foto"}
+            counterText={`${Math.min(currentSlot + 1, totalPhotos)} / ${totalPhotos}`}
+            timer={eventTimerEnabled ? { text: `${Math.floor(remainingSeconds / 60)}:${String(remainingSeconds % 60).padStart(2, "0")}`, urgent: remainingSeconds < 30 } : null}
+            autoMode={autoMode}
+            onAutoMode={setAutoMode}
+            busy={countdown !== null || capturing}
+            zoom={{ value: zoom, min: ZOOM_MIN, max: ZOOM_MAX, onStep: (direction) => setZoom((z) => clampZoom(z + direction * ZOOM_STEP)), onReset: () => setZoom(1) }}
+            mirrored={mirrorLiveView}
+            onMirror={() => useKioskSession.getState().setMirrorLiveView(!useKioskSession.getState().mirrorLiveView)}
+            filters={config.features.filters ? { current: filter, order: FILTER_ORDER, labels: FILTER_LABELS, css: FILTER_CSS, onPick: (key) => setFilter(key as CameraFilter), open: showFilters, setOpen: setShowFilters } : null}
+            shutter={{ onClick: startCountdown, disabled: shutterDisabled, countdown, focusing }}
+            next={{ state: nextState, busy: finishingEarly, onClick: () => (sessionComplete ? goToResult() : void finishEarly()) }}
+          />
+          {overlays}
+        </div>
+      </ScreenLayoutBoundary>
+    );
+  }
 
   // =================================================================================================================
   // Layar penuh: the live view fills the screen; every control floats on top, transparent.
@@ -1656,6 +1726,61 @@ export default function SesiFoto() {
             <div className="absolute bottom-4 right-3 z-30 w-[min(44vw,18rem)] sm:right-5">{continueButtons}</div>
           )}
           {popup}
+          {overlays}
+        </div>
+      </ScreenLayoutBoundary>
+    );
+  }
+
+  // =================================================================================================================
+  // Tablet (class tablet-ui): the DSLR picture is 3:2 and stays free of the shutter. The photos and the shutter sit in
+  // one panel: right of the picture in landscape (under the thumb), below it in portrait.
+  // =================================================================================================================
+  if (isTabletUi()) {
+    return (
+      <ScreenLayoutBoundary screenKey="capture">
+        <div className="kinetic-page kinetic-page-session relative flex h-full min-h-0 w-full flex-col overflow-hidden px-3 pb-3 pt-[4.25rem]">
+          {modeChooser}
+          <StepProgress current="capture" />
+          <div className="relative z-10 flex min-h-0 flex-1 gap-3 portrait:flex-col">
+            <main className="flex min-h-0 min-w-0 flex-col landscape:flex-1 portrait:shrink-0">
+              <div ref={previewContainerRef} className="relative flex min-h-0 items-center justify-center landscape:flex-1 portrait:aspect-[3/2] portrait:w-full">
+                <motion.div
+                  animate={{ scale: flash ? 1.03 : 1 }}
+                  transition={{ duration: flash ? 0.18 : 0.4, ease: flash ? "easeOut" : "easeInOut" }}
+                  style={{ width: previewSize?.width, height: previewSize?.height }}
+                  className="relative max-h-full max-w-full overflow-hidden rounded-3xl bg-[#0b0d16] shadow-2xl ring-1 ring-fg/10"
+                >
+                  {liveSurface("contain")}
+                  <div className="absolute right-3 top-3 z-30 flex items-center gap-2">{zoomControl}{mirrorButton}</div>
+                  {retakeBanner && <div className="absolute inset-x-0 top-[4.25rem] z-30">{retakeBanner}</div>}
+                  {filterControl("bottom-3 left-3")}
+                  {popup}
+                </motion.div>
+              </div>
+              {captureNotice && <p className="mt-2 text-center text-sm text-amber-500">{captureNotice}</p>}
+            </main>
+
+            <aside className="glass-panel flex min-h-0 flex-col gap-3 rounded-3xl p-3 landscape:w-[232px] landscape:shrink-0 portrait:flex-1">
+              <div className="flex shrink-0 flex-wrap items-center gap-2 landscape:justify-center portrait:justify-between">
+                <Positionable id="heading" type="text" label="Judul">
+                  <h1 className="font-display text-2xl font-semibold tracking-tight landscape:text-center landscape:text-xl">{config.captureHeadline || "Sesi Foto"}</h1>
+                </Positionable>
+                <div className="flex items-center justify-center gap-2 landscape:w-full">{counterChips}</div>
+              </div>
+              {modeSwitch(true)}
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+                <div ref={tileGridRef} className={`grid content-start gap-2 portrait:grid-cols-3 ${totalPhotos <= 3 ? "landscape:grid-cols-1" : "landscape:grid-cols-2"}`}>
+                  {Array.from({ length: totalPhotos }).map((_, index) => renderSlot(index, "tile"))}
+                </div>
+              </div>
+              {continueButtons}
+              {/* All shots taken and the popup dismissed: "Lanjut ke hasil" takes the shutter's place. */}
+              {!(sessionComplete && retakeTarget === null && slotPopupDismissed) && (
+                <ShutterButton solid onClick={startCountdown} disabled={shutterDisabled} countdown={countdown} focusing={focusing} styleId={styleId} />
+              )}
+            </aside>
+          </div>
           {overlays}
         </div>
       </ScreenLayoutBoundary>

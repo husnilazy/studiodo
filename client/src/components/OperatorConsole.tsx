@@ -10,6 +10,7 @@ import { checkKioskToken, checkCamera, checkNetwork, checkPrinter, type Diagnost
 import type { StudiodoPrinterInfo, StudiodoSystemDiagnostics } from "@/types/electron";
 
 import Select from "@/components/Select";
+import PrinterConnectionPanel, { usePrinterConnections } from "@/components/PrinterConnectionPanel";
 
 type TabKey = "diagnostik" | "kamera" | "printer" | "sync" | "sistem" | "riwayat";
 
@@ -366,6 +367,12 @@ function PrinterPanel() {
     refresh();
   }, [refresh]);
 
+  const { connections, loading: connectionsLoading, reload: reloadConnections } = usePrinterConnections();
+  const reloadAll = () => {
+    void refresh();
+    void reloadConnections();
+  };
+
   const runTestPrint = async () => {
     if (!window.studiodo?.printImage) {
       setTestStatus("error");
@@ -414,13 +421,15 @@ function PrinterPanel() {
         ))}
       </Select>
       <div className="flex flex-wrap items-center gap-3">
-        <button type="button" onClick={refresh} className="rounded-lg border border-fg/15 px-3 py-2 text-xs">Scan ulang</button>
+        <button type="button" onClick={reloadAll} className="rounded-lg border border-fg/15 px-3 py-2 text-xs">Scan ulang</button>
         <button type="button" onClick={runTestPrint} disabled={testStatus === "printing"} className="rounded-lg bg-accent px-4 py-2 text-xs font-semibold disabled:opacity-50">
           {testStatus === "printing" ? "Mencetak…" : "Test print"}
         </button>
         {testStatus === "ok" && <span className="text-xs text-emerald-300">Berhasil dikirim ke printer.</span>}
         {testStatus === "error" && <span className="text-xs text-red-300">{testError}</span>}
       </div>
+      {/* Without the desktop app the line above already says so. */}
+      {window.studiodo && <PrinterConnectionPanel selected={config.printerName} defaultName={printers.find((printer) => printer.isDefault)?.name} onSelect={(name) => update({ printerName: name })} onRefresh={reloadAll} connections={connections} loading={connectionsLoading} />}
     </div>
   );
 }

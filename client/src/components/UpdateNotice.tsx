@@ -70,7 +70,7 @@ export default function UpdateNotice({ mode }: { mode: "admin" | "kiosk" }) {
 
       {!installing && (showDownloading || showReady || showError) && (
         <div className="fixed bottom-4 right-4 z-[9000] w-[min(92vw,360px)]">
-          <AnimatePresence mode="wait">
+          <AnimatePresence>
             {showDownloading && (
               <motion.div key="dl" initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 16 }} className="rounded-2xl border border-fg/15 bg-surface p-4 shadow-2xl shadow-black/20">
                 <div className="flex items-center gap-2 text-sm font-semibold"><Spinner className="h-4 w-4 text-accent" />Mengunduh pembaruan{version ? ` v${version}` : ""}</div>

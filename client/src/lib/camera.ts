@@ -227,15 +227,28 @@ export interface DetectedCamera {
   health: TetherBridgeHealth;
 }
 
+// 5514/5515: bridge native (satu per kamera bila beberapa merek dipakai bersamaan, lihat CANON_BRIDGE_INSTANCES).
 const BRIDGE_CANDIDATES: { url: string; engine: "native" | "digicam" }[] = [
   { url: "http://127.0.0.1:5514", engine: "native" },
+  { url: "http://127.0.0.1:5515", engine: "native" },
   { url: "http://127.0.0.1:5510", engine: "digicam" },
 ];
 
-/** Probes the known bridges on this PC and returns the ones that currently have a camera connected. */
-export async function detectTetherCameras(): Promise<DetectedCamera[]> {
+/**
+ * Probes the known bridges on this PC and returns the ones that currently have a camera connected.
+ * `extraNativeUrls` adds bridges from the booth config (main/extra cameras) that aren't on a default port.
+ */
+export async function detectTetherCameras(extraNativeUrls: string[] = []): Promise<DetectedCamera[]> {
+  const norm = (url: string) => url.replace(/\/$/, "");
+  const known = new Set(BRIDGE_CANDIDATES.map((c) => norm(c.url)));
+  const candidates = [...BRIDGE_CANDIDATES];
+  for (const url of extraNativeUrls) {
+    if (!url || known.has(norm(url))) continue;
+    known.add(norm(url));
+    candidates.push({ url: norm(url), engine: "native" });
+  }
   const results = await Promise.all(
-    BRIDGE_CANDIDATES.map(async (candidate) => ({ candidate, health: await checkTetherBridge(candidate.url) })),
+    candidates.map(async (candidate) => ({ candidate, health: await checkTetherBridge(candidate.url) })),
   );
   return results
     .filter(({ health }) => health.ok && health.cameraConnected !== false && (health.engine ? health.state !== "asleep" && health.engine !== "none" : health.digicamReachable))
@@ -244,7 +257,7 @@ export async function detectTetherCameras(): Promise<DetectedCamera[]> {
       engine: candidate.engine,
       health,
       name: candidate.engine === "native"
-        ? `${health.camera || "Kamera"} (${health.engine === "sony" ? "Sony" : "Canon"} SDK)`
+        ? `${health.camera || "Kamera"} (${health.engine?.startsWith("sony") ? "Sony" : "Canon"} SDK)`
         : `Kamera via digiCamControl`,
     }));
 }
