@@ -42,7 +42,9 @@ public sealed class CameraHub : ICameraBackend
     public string CameraName => Pick()?.CameraName ?? "";
     public string? LastError =>
         Pick() != null ? null
-        : _backends.Select(b => b.LastError).FirstOrDefault(e => e != null) ?? _startupErrors.FirstOrDefault();
+        : _backends.Select(b => b.LastError).FirstOrDefault(e => e != null)
+          // Mesin yang gagal dimuat (mis. DLL Sony tidak ada) hanya relevan kalau tidak ada mesin lain yang hidup.
+          ?? (_backends.Count == 0 ? _startupErrors.FirstOrDefault() : null);
 
     public Task<byte[]> CaptureAsync(TimeSpan timeout) => Require().CaptureAsync(timeout);
     public Task<bool> FocusAsync() => Require().FocusAsync();
