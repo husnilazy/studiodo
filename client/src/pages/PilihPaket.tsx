@@ -1,5 +1,5 @@
 import { PaperBundleRow } from "@/components/PaperPicker";
-import { paperItemsSummary, paperShortLabel } from "@/lib/printLayout";
+import { paperItemsSummary, paperSheetCount, paperShortLabel } from "@/lib/printLayout";
 import { useEffect, useState } from "react";
 import { useLocation } from "wouter";
 import { AnimatePresence, motion } from "framer-motion";
@@ -27,10 +27,14 @@ type ChooseFn = (pkg: Package, extras: string[], printQty: number) => void;
 
 /** "Tambah print" pop-up: slides up from the bottom after a package is picked, so the cards themselves stay clean. */
 function PrintSheet({ pkg, option, onCancel, onConfirm }: { pkg: Package; option: PrintOption; onCancel: () => void; onConfirm: (qty: number) => void }) {
+  // The big number is the TOTAL sheets that get printed (starts at what the package already includes), so it never
+  // reads "0 prints" when the package does include one. `qty` stays the number of paid extras.
+  const included = Math.max(1, paperSheetCount(pkg.paperItems));
   const [qty, setQty] = useState(0);
+  const sheets = included + qty;
   const total = Number(pkg.price) + qty * option.price;
   const btn = "flex h-14 w-14 items-center justify-center rounded-full border-2 border-fg/15 bg-canvas text-2xl font-bold transition active:scale-90 disabled:opacity-35";
-  const quick = Array.from({ length: Math.min(option.max, 5) }, (_, i) => i + 1);
+  const quick = Array.from({ length: Math.min(option.max, 5) + 1 }, (_, i) => i);
   return (
     <motion.div className="fixed inset-0 z-[60] flex items-end justify-center" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }} role="dialog" aria-modal="true" aria-label={option.label || "Tambah print"}>
       <button type="button" aria-label="Tutup" onClick={onCancel} className="absolute inset-0 bg-black/50 backdrop-blur-sm" />
@@ -58,8 +62,8 @@ function PrintSheet({ pkg, option, onCancel, onConfirm }: { pkg: Package; option
         <div className="mt-5 flex items-center justify-center gap-6">
           <button type="button" aria-label="Kurangi print" onClick={() => setQty(Math.max(0, qty - 1))} disabled={qty <= 0} className={btn}>−</button>
           <div className="w-32 text-center">
-            <motion.span key={qty} initial={{ scale: 1.25 }} animate={{ scale: 1 }} className="block font-display text-6xl font-semibold tabular-nums">{qty}</motion.span>
-            <span className="text-xs font-bold uppercase tracking-wider text-muted">lembar tambahan</span>
+            <motion.span key={sheets} initial={{ scale: 1.25 }} animate={{ scale: 1 }} className="block font-display text-6xl font-semibold tabular-nums">{sheets}</motion.span>
+            <span className="text-xs font-bold uppercase tracking-wider text-muted">lembar dicetak</span>
           </div>
           <button type="button" aria-label="Tambah print" onClick={() => setQty(Math.min(option.max, qty + 1))} disabled={qty >= option.max} className={btn}>+</button>
         </div>
@@ -67,7 +71,7 @@ function PrintSheet({ pkg, option, onCancel, onConfirm }: { pkg: Package; option
         {quick.length > 1 && (
           <div className="mt-4 flex justify-center gap-2">
             {quick.map((n) => (
-              <button key={n} type="button" onClick={() => setQty(n)} aria-pressed={qty === n} className={`h-10 min-w-[2.5rem] rounded-full border px-3 text-sm font-semibold transition ${qty === n ? "border-accent bg-accent text-on-accent" : "border-fg/15 bg-fg/5"}`}>{n}</button>
+              <button key={n} type="button" onClick={() => setQty(n)} aria-pressed={qty === n} className={`h-10 min-w-[2.5rem] rounded-full border px-3 text-sm font-semibold transition ${qty === n ? "border-accent bg-accent text-on-accent" : "border-fg/15 bg-fg/5"}`}>{included + n}</button>
             ))}
           </div>
         )}
@@ -78,7 +82,7 @@ function PrintSheet({ pkg, option, onCancel, onConfirm }: { pkg: Package; option
         </div>
 
         <button type="button" onClick={() => onConfirm(qty)} className="k-btn k-btn-accent k-btn-lg mt-4 w-full">
-          {qty > 0 ? `Lanjut: 1 print + ${qty} tambahan` : "Lanjut dengan 1 print"}
+          {qty > 0 ? `Lanjut: ${sheets} print (${qty} tambahan)` : `Lanjut dengan ${sheets} print`}
           <Icon name="arrow-right" className="h-5 w-5" />
         </button>
       </motion.div>
