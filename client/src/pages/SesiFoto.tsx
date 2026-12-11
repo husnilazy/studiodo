@@ -1670,6 +1670,7 @@ export default function SesiFoto() {
             photoCount={totalPhotos}
             renderPhoto={(index) => renderSlot(index, "fill")}
             photoGridRef={tileGridRef}
+            framePreview={template ? { canvasRef: templateCanvasRef, name: template.name, canvasWidth: template.canvasWidth, canvasHeight: template.canvasHeight, slots: template.slots, photoUrls, photoMap: templatePhotoMap, currentSlot, total: totalPhotos } : null}
             headline={config.captureHeadline || "Sesi Foto"}
             counterText={`${Math.min(currentSlot + 1, totalPhotos)} / ${totalPhotos}`}
             timer={eventTimerEnabled ? { text: `${Math.floor(remainingSeconds / 60)}:${String(remainingSeconds % 60).padStart(2, "0")}`, urgent: remainingSeconds < 30 } : null}
