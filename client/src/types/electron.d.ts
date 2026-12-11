@@ -72,7 +72,11 @@ export interface StudiodoBridgeAPI {
   quitApp: () => Promise<{ ok: boolean }>;
   restartApp: () => Promise<{ ok: boolean }>;
   openAdmin: () => Promise<{ ok: boolean }>;
+  /** Missing in apps installed before v0.1.46. */
+  setCanonBridgeMode?: (mode: "single" | "dual") => Promise<{ ok: boolean; error?: string }>;
   canonBridgeStatus: () => Promise<{
+    mode?: "single" | "dual";
+    modeLocked?: boolean;
     configured: boolean;
     executable?: string | null;
     running?: boolean;

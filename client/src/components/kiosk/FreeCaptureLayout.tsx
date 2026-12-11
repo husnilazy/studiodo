@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type R
 import { motion } from "framer-motion";
 import { Icon } from "./Icons";
 import StepProgress from "./StepProgress";
+import CaptureFramePreview, { type CaptureFramePreviewData } from "./CaptureFramePreview";
 import { BlockBox, BlockButton, CustomBlockContent, PILL, isStyled, surface, textSize, tint } from "./FreeBlocks";
 import { photoColumns, type DesignOrientation, type ScreenBlock, type ScreenDesign } from "../../../../server/lib/screenDesign";
 import type { BrandTheme } from "../../../../server/lib/kioskTheme";
@@ -33,6 +34,8 @@ export interface FreeCaptureProps {
   onMirror: () => void;
   filters: { current: string; order: readonly string[]; labels: Record<string, string>; css: Record<string, string>; onPick: (key: string) => void; open: boolean; setOpen: (open: boolean) => void } | null;
   shutter: { onClick: () => void; disabled: boolean; countdown: number | null; focusing: boolean };
+  /** The chosen frame with the photos placed in it; null when the session has no frame. */
+  framePreview?: CaptureFramePreviewData | null;
   /** "all" = every photo is taken (the shutter makes way); "early" = the frame is full but shots remain. */
   next: { state: "all" | "early" | null; busy: boolean; onClick: () => void };
 }
@@ -130,6 +133,8 @@ function BlockContent({ block, props }: { block: ScreenBlock; props: FreeCapture
         </div>
       );
     }
+    case "framepreview":
+      return props.framePreview ? <CaptureFramePreview block={block} data={props.framePreview} /> : null;
     case "mode":
       return (
         <div className="flex h-full w-full gap-1 overflow-hidden p-1 font-semibold backdrop-blur-md" role="group" aria-label="Mode jepret" style={{ ...surface(block, PILL), fontSize: textSize(block, 32, 8) }}>

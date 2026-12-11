@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld("studiodo", {
   restartApp: () => ipcRenderer.invoke("app:restart"),
   openAdmin: () => ipcRenderer.invoke("admin:open"),
   canonBridgeStatus: () => ipcRenderer.invoke("canon:bridgeStatus"),
+  setCanonBridgeMode: (mode) => ipcRenderer.invoke("canon:setBridgeMode", mode),
   digicamBridgeStatus: () => ipcRenderer.invoke("digicam:bridgeStatus"),
   restartDigicamBridge: () => ipcRenderer.invoke("digicam:restartBridge"),
   listPrinters: () => ipcRenderer.invoke("print:listPrinters"),

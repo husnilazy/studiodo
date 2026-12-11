@@ -56,7 +56,47 @@ describe("sanitizeCaptureDesign", () => {
 
   it("limits the number of blocks", () => {
     const many = Array.from({ length: 80 }, (_, i) => ({ id: `t${i}`, type: "text", x: 0, y: 0, w: 10, h: 10, z: 1 }));
-    expect(sanitizeCaptureDesign({ landscape: many, portrait: [] })!.landscape.length).toBeLessThanOrEqual(MAX_BLOCKS + SCREEN_SPECS.capture.required.length);
+    expect(sanitizeCaptureDesign({ landscape: many, portrait: [] })!.landscape.length).toBeLessThanOrEqual(MAX_BLOCKS + SCREEN_SPECS.capture.required.length + 1);
+  });
+
+  describe("frame preview on the photo session", () => {
+    const legacy = () => {
+      const base = templateDesign("capture", "panel");
+      const strip = (blocks: typeof base.landscape) => blocks.filter((b) => b.type !== "framepreview");
+      // A layout saved before the block existed: no block, no flag, and the live view still spans the old width.
+      return { ...base, frameBlock: undefined, landscape: strip(base.landscape).map((b) => (b.type === "live" ? { ...b, w: 77 } : b)), portrait: strip(base.portrait) };
+    };
+
+    it("new templates include it and are flagged", () => {
+      const design = sanitizeCaptureDesign(templateDesign("capture", "panel"))!;
+      expect(design.frameBlock).toBe(true);
+      expect(design.landscape.some((b) => b.type === "framepreview" && !b.hidden)).toBe(true);
+      expect(design.portrait.some((b) => b.type === "framepreview")).toBe(true);
+    });
+
+    it("adds it once to an older saved layout without overlapping the live view", () => {
+      const design = sanitizeCaptureDesign(legacy())!;
+      const live = design.landscape.find((b) => b.type === "live")!;
+      const frame = design.landscape.find((b) => b.type === "framepreview")!;
+      expect(frame.hidden).toBeFalsy();
+      expect(live.x + live.w).toBeLessThanOrEqual(frame.x);
+      // The zoom/mirror buttons that sat on the live view's right edge moved with it.
+      for (const type of ["zoom", "mirror"] as const) {
+        const block = design.landscape.find((b) => b.type === type)!;
+        expect(block.x + block.w).toBeLessThanOrEqual(live.x + live.w + 0.1);
+      }
+      // Saving again keeps it as is (the tenant may move or delete the block).
+      const again = sanitizeCaptureDesign({ ...design, landscape: design.landscape.filter((b) => b.type !== "framepreview") })!;
+      expect(again.landscape.some((b) => b.type === "framepreview")).toBe(false);
+    });
+
+    it("keeps a full-screen layout intact and only adds the block hidden", () => {
+      const base = templateDesign("capture", "fullscreen");
+      const old = { ...base, frameBlock: undefined, landscape: base.landscape.filter((b) => b.type !== "framepreview"), portrait: base.portrait.filter((b) => b.type !== "framepreview") };
+      const design = sanitizeCaptureDesign(old)!;
+      expect(design.landscape.find((b) => b.type === "live")!.w).toBe(100);
+      expect(design.landscape.find((b) => b.type === "framepreview")!.hidden).toBe(true);
+    });
   });
 });
 

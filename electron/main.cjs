@@ -7,7 +7,7 @@
 require("dotenv").config();
 const { app, BrowserWindow, ipcMain, globalShortcut, screen, shell, safeStorage, session } = require("electron");
 const { autoUpdater } = require("electron-updater");
-const { startCanonBridge, stopCanonBridge, getCanonBridgeStatus } = require("./canon-bridge.cjs");
+const { startCanonBridge, stopCanonBridge, getCanonBridgeStatus, setBridgeMode } = require("./canon-bridge.cjs");
 const { startDigicamBridge, stopDigicamBridge } = require("./digicam-bridge.cjs");
 const { listPrinters, printImage, waitForPrintQueue } = require("./print.cjs");
 const { readPrinterConnections, probeHost } = require("./printer-connection.cjs");
@@ -574,6 +574,7 @@ ipcMain.handle("app:restart", () => {
   return { ok: true };
 });
 ipcMain.handle("canon:bridgeStatus", () => getCanonBridgeStatus());
+ipcMain.handle("canon:setBridgeMode", (_event, mode) => setBridgeMode(mode));
 ipcMain.handle("digicam:bridgeStatus", () => ({
   enabled: process.env.DIGICAM_BRIDGE_ENABLED !== "false",
   port: Number(process.env.DIGICAM_BRIDGE_PORT || 5510),

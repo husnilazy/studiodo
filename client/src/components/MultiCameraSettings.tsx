@@ -109,6 +109,35 @@ export default function MultiCameraSettings({ draft, set }: { draft: MultiCamera
     setHealth((current) => ({ ...current, [cam.id]: result }));
   };
 
+  // Dua kamera beda merek (mis. Canon + Sony) butuh dua bridge: satu per merek, port 5514 (Canon) & 5515 (Sony).
+  const [bridgeMode, setBridgeModeState] = useState<{ mode: "single" | "dual"; locked: boolean } | null>(null);
+  const [switching, setSwitching] = useState(false);
+  const [modeMessage, setModeMessage] = useState<string | null>(null);
+  const canSwitchMode = typeof window.studiodo?.setCanonBridgeMode === "function";
+  useEffect(() => {
+    void window.studiodo?.canonBridgeStatus?.().then((status) => setBridgeModeState({ mode: status.mode ?? "single", locked: Boolean(status.modeLocked) })).catch(() => undefined);
+  }, []);
+  const switchBridgeMode = async (mode: "single" | "dual") => {
+    setSwitching(true);
+    setModeMessage(null);
+    const result = await window.studiodo?.setCanonBridgeMode?.(mode).catch((error: unknown) => ({ ok: false, error: String(error) }));
+    setSwitching(false);
+    if (!result?.ok) { setModeMessage(result?.error || "Gagal mengganti mode bridge."); return; }
+    setBridgeModeState({ mode, locked: false });
+    if (mode === "dual") {
+      // Arahkan kamera utama ke bridge Canon (5514) dan Sudut 2 ke bridge Sony (5515). Tetap perlu menekan Simpan.
+      set("cameraMode", "tether");
+      set("tetherBridgeUrl", "http://127.0.0.1:5514");
+      const sony = "http://127.0.0.1:5515";
+      const target = extras.find((cam) => cam.enabled && cam.kind === "tether") ?? extras.find((cam) => cam.enabled);
+      if (target) set("extraCameras", extras.map((cam) => (cam.id === target.id ? { ...cam, kind: "tether", bridgeUrl: sony } : cam)));
+      else set("extraCameras", [...extras, { id: `cam-${Date.now().toString(36)}`, name: "Sudut 2", kind: "tether", deviceId: "", bridgeUrl: sony, enabled: true }]);
+      setModeMessage("Dua bridge aktif: Canon di :5514, Sony di :5515. Kamera utama dan Sudut 2 sudah diarahkan; tekan Simpan.");
+    } else {
+      setModeMessage("Kembali ke satu bridge (kamera pertama yang ditemukan).");
+    }
+  };
+
   const sameBridge = (cam: ExtraCamera) => draft.cameraMode === "tether" && cam.kind === "tether" && (cam.bridgeUrl ?? "").replace(/\/$/, "") === draft.tetherBridgeUrl.replace(/\/$/, "");
 
   return (
@@ -197,7 +226,29 @@ export default function MultiCameraSettings({ draft, set }: { draft: MultiCamera
         <button type="button" onClick={addExtra} className="rounded-lg border border-fg/15 px-4 py-2 text-sm font-semibold text-fg/70 hover:text-fg">+ Tambah kamera</button>
         <p className="text-xs text-fg/45">Saat ini hanya kamera tambahan aktif yang pertama dipakai sebagai Sudut 2. Kalau kamera itu tidak terdeteksi saat sesi, kiosk otomatis memakai kamera utama saja.</p>
       </div>
-      <p className="mt-3 rounded-xl border border-amber-400/25 bg-amber-500/[0.06] p-3 text-xs text-fg/60">Dua kamera bridge/DSLR sekaligus butuh dua bridge di port berbeda dan belum diuji di kamera sungguhan. Kombinasi paling aman: dua webcam, atau satu DSLR + satu webcam.</p>
+      {bridgeMode && (
+        <div className="mt-3 rounded-xl border border-fg/10 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-semibold">Dua kamera beda merek (Canon + Sony)</p>
+              <p className="text-xs text-fg/50">
+                {bridgeMode.mode === "dual" ? "Aktif: bridge Canon di port 5514 dan bridge Sony di port 5515." : "Nonaktif: satu bridge memegang kamera pertama yang ditemukan, jadi Canon dan Sony tidak bisa dipakai bersamaan."}
+              </p>
+            </div>
+            {bridgeMode.locked ? (
+              <span className="text-xs text-amber-500">Diatur lewat CANON_BRIDGE_INSTANCES</span>
+            ) : canSwitchMode ? (
+              <button type="button" disabled={switching} onClick={() => void switchBridgeMode(bridgeMode.mode === "dual" ? "single" : "dual")} className="rounded-lg border border-fg/15 px-4 py-2 text-sm font-semibold text-fg/70 hover:text-fg disabled:opacity-50">
+                {switching ? "Memulai ulang bridge…" : bridgeMode.mode === "dual" ? "Matikan mode dua bridge" : "Aktifkan mode dua bridge"}
+              </button>
+            ) : (
+              <span className="text-xs text-fg/45">Perlu aplikasi STUDIODO versi terbaru</span>
+            )}
+          </div>
+          {modeMessage && <p className="mt-2 text-xs text-fg/60">{modeMessage}</p>}
+        </div>
+      )}
+      <p className="mt-3 rounded-xl border border-amber-400/25 bg-amber-500/[0.06] p-3 text-xs text-fg/60">Dua kamera bridge/DSLR sekaligus butuh dua bridge di port berbeda. Sudah diuji di PC pengembang (Canon 1300D + Sony a6600), belum di booth sungguhan. Kombinasi paling aman: dua webcam, atau satu DSLR + satu webcam.</p>
     </section>
   );
 }

@@ -7,7 +7,7 @@
 // the same design works on screens of different sizes and shapes.
 
 export const BLOCK_TYPES = [
-  "live", "shutter", "photos", "title", "counter", "timer", "mode", "zoom", "mirror", "filter", "continue", // photo session
+  "live", "shutter", "photos", "title", "counter", "timer", "mode", "zoom", "mirror", "filter", "continue", // photo session (+ "framepreview")
   "logo", "headline", "subheadline", "start", "promo", "banner", // start screen
   "packages", "back", // package picker ("back" is shared with payment)
   "total", "methods", // payment
@@ -92,6 +92,8 @@ export interface ScreenDesign {
   tapAnywhere?: boolean;
   /** Start screen: how much the cover picture/video is darkened, 0–80. */
   coverDim?: number;
+  /** Photo session: the frame-preview block has been offered to this layout (older saved layouts get it added once). */
+  frameBlock?: boolean;
   landscape: ScreenBlock[];
   portrait: ScreenBlock[];
 }
@@ -160,38 +162,38 @@ interface Template {
 const CAPTURE_BOXES: Record<"panel" | "fullscreen" | "strip", Record<DesignOrientation, TemplateBoxes>> = {
   panel: {
     landscape: {
-      live: [1, 9, 77, 89, 1], title: [79.5, 9, 19.5, 6], counter: [79.5, 16, 9.5, 6], timer: [89.5, 16, 9.5, 6], mode: [79.5, 23.5, 19.5, 7],
+      live: [1, 9, 60, 89, 1], framepreview: [62.5, 9, 15.5, 89], title: [79.5, 9, 19.5, 6], counter: [79.5, 16, 9.5, 6], timer: [89.5, 16, 9.5, 6], mode: [79.5, 23.5, 19.5, 7],
       photos: [79.5, 32, 19.5, 40], continue: [79.5, 73, 19.5, 8, 6], shutter: [79.5, 82, 19.5, 16, 5],
-      zoom: [57, 11, 13, 7, 5], mirror: [71, 11, 6, 7, 5], filter: [2.5, 88.5, 10, 7.5, 5],
+      zoom: [40, 11, 13, 7, 5], mirror: [54, 11, 6, 7, 5], filter: [2.5, 88.5, 10, 7.5, 5],
     },
     portrait: {
-      live: [2, 7, 96, 42, 1], title: [4, 50.5, 44, 4.5], counter: [58, 50.5, 18, 4.5], timer: [78, 50.5, 18, 4.5], mode: [4, 56, 92, 5],
+      live: [2, 7, 74, 42, 1], framepreview: [78, 7, 20, 42], title: [4, 50.5, 44, 4.5], counter: [58, 50.5, 18, 4.5], timer: [78, 50.5, 18, 4.5], mode: [4, 56, 92, 5],
       photos: [4, 62, 92, 22], continue: [18, 84.5, 64, 5, 6], shutter: [32, 90, 36, 9, 5],
-      zoom: [55, 8.5, 28, 4.5, 5], mirror: [84, 8.5, 12, 4.5, 5], filter: [4, 43, 22, 4.5, 5],
+      zoom: [33, 8.5, 28, 4.5, 5], mirror: [62, 8.5, 12, 4.5, 5], filter: [4, 43, 22, 4.5, 5],
     },
   },
   fullscreen: {
     landscape: {
       live: [0, 0, 100, 100, 0, { radius: 0 }], title: [40, 9, 20, 6, 5, { hidden: true }], counter: [1.5, 9, 9, 6, 5], timer: [11.5, 9, 9, 6, 5], mode: [22, 9, 20, 6, 5],
-      photos: [1.5, 17, 9, 68, 5, { columns: 1 }], continue: [76, 88, 22.5, 9, 6], shutter: [42, 81, 16, 17, 5],
+      photos: [1.5, 17, 9, 68, 5, { columns: 1 }], framepreview: [85, 17, 13.5, 62, 4], continue: [76, 88, 22.5, 9, 6], shutter: [42, 81, 16, 17, 5],
       zoom: [75, 9, 14, 7, 5], mirror: [90, 9, 8.5, 7, 5], filter: [1.5, 89, 10, 7.5, 5],
     },
     portrait: {
       live: [0, 0, 100, 100, 0, { radius: 0 }], title: [30, 12.5, 40, 4.5, 5, { hidden: true }], counter: [3, 7, 18, 4.5, 5], timer: [23, 7, 18, 4.5, 5], mode: [43, 7, 54, 4.5, 5],
-      photos: [3, 73, 94, 11, 5], continue: [18, 84.5, 64, 5, 6], shutter: [32, 90, 36, 9, 5],
+      photos: [3, 73, 94, 11, 5], framepreview: [80, 20, 17, 40, 4, { hidden: true }], continue: [18, 84.5, 64, 5, 6], shutter: [32, 90, 36, 9, 5],
       zoom: [55, 13, 28, 4.5, 5], mirror: [84, 13, 13, 4.5, 5], filter: [3, 67, 22, 4.5, 5],
     },
   },
   strip: {
     landscape: {
-      live: [1, 9, 98, 66, 1], title: [2.5, 11, 22, 6, 5, { hidden: true }], counter: [72.5, 77, 11, 6.5], timer: [72.5, 84.5, 11, 6.5], mode: [60, 11, 17, 7, 5],
+      live: [1, 9, 80, 66, 1], framepreview: [82.5, 9, 16.5, 66], title: [2.5, 11, 22, 6, 5, { hidden: true }], counter: [72.5, 77, 11, 6.5], timer: [72.5, 84.5, 11, 6.5], mode: [45, 11, 17, 7, 5],
       photos: [1, 77, 70, 21], continue: [39, 64, 22, 9, 6], shutter: [84.5, 77, 14.5, 21, 5],
-      zoom: [78, 11, 13, 7, 5], mirror: [92, 11, 6, 7, 5], filter: [2.5, 66, 10, 7.5, 5],
+      zoom: [60, 11, 13, 7, 5], mirror: [74, 11, 6, 7, 5], filter: [2.5, 66, 10, 7.5, 5],
     },
     portrait: {
-      live: [2, 7, 96, 60, 1], title: [4, 68, 44, 4.5], counter: [58, 68, 18, 4.5], timer: [78, 68, 18, 4.5], mode: [4, 73.5, 92, 4.5],
+      live: [2, 7, 76, 60, 1], framepreview: [80, 7, 18, 60], title: [4, 68, 44, 4.5], counter: [58, 68, 18, 4.5], timer: [78, 68, 18, 4.5], mode: [4, 73.5, 92, 4.5],
       photos: [4, 79, 92, 10, 1, { columns: 6 }], continue: [18, 60, 64, 5.5, 6], shutter: [32, 89.5, 36, 9.5, 5],
-      zoom: [55, 8.5, 28, 4.5, 5], mirror: [84, 8.5, 12, 4.5, 5], filter: [4, 8.5, 22, 4.5, 5],
+      zoom: [35, 8.5, 28, 4.5, 5], mirror: [64, 8.5, 12, 4.5, 5], filter: [4, 8.5, 22, 4.5, 5],
     },
   },
 };
@@ -455,11 +457,11 @@ export const SCREEN_SPECS: Record<DesignScreen, ScreenSpec> = {
   },
   capture: {
     label: "Sesi foto",
-    types: ["live", "shutter", "photos", "title", "counter", "timer", "mode", "zoom", "mirror", "filter", "continue"],
+    types: ["live", "shutter", "photos", "framepreview", "title", "counter", "timer", "mode", "zoom", "mirror", "filter", "continue"],
     required: ["live", "shutter", "continue"],
     templates: CAPTURE_TEMPLATES,
     base: "panel",
-    extras: { showSteps: true },
+    extras: { showSteps: true, frameBlock: true },
   },
 };
 
@@ -577,6 +579,32 @@ function sanitizeBlocks(value: unknown, screen: DesignScreen, orientation: Desig
   return out;
 }
 
+/**
+ * Layouts saved before the frame preview existed on the photo session get it once: the live view gives up a strip on its
+ * right, and the controls that sat on that strip move over so nothing overlaps. Full-screen layouts get it hidden (they may
+ * have no free room) — the editor can show it.
+ */
+function withFramePreview(blocks: ScreenBlock[], orientation: DesignOrientation): ScreenBlock[] {
+  if (blocks.some((b) => b.type === "framepreview")) return blocks;
+  const live = blocks.find((b) => b.type === "live");
+  const round = (v: number) => Math.round(v * 10) / 10;
+  const fw = orientation === "landscape" ? 16 : 19;
+  if (!live || live.w >= 95 || live.w - fw - 1.5 < 30) {
+    return [...blocks, { id: "framepreview", type: "framepreview", x: orientation === "landscape" ? 85 : 80, y: orientation === "landscape" ? 17 : 20, w: orientation === "landscape" ? 13.5 : 17, h: orientation === "landscape" ? 62 : 40, z: 4, hidden: true }];
+  }
+  const oldEnd = live.x + live.w;
+  const newW = round(live.w - fw - 1.5);
+  const newEnd = live.x + newW;
+  const delta = live.w - newW;
+  const moved = blocks.map((b) => {
+    if (b === live) return { ...b, w: newW };
+    const inside = b.x >= live.x - 0.1 && b.x + b.w <= oldEnd + 0.1 && b.y < live.y + live.h && b.y + b.h > live.y;
+    if (!inside || b.x + b.w <= newEnd + 0.1) return b;
+    return { ...b, x: round(Math.max(live.x, Math.min(b.x - delta, newEnd - b.w))) };
+  });
+  return [...moved, { id: "framepreview", type: "framepreview", x: round(newEnd + 1.5), y: live.y, w: round(oldEnd - newEnd - 1.5), h: live.h, z: 2 }];
+}
+
 /** null = no free layout: the screen keeps the layout of the kiosk style. */
 export function sanitizeScreenDesign(screen: DesignScreen, value: unknown): ScreenDesign | null {
   if (!isObj(value) || !Array.isArray(value.landscape) || !Array.isArray(value.portrait)) return null;
@@ -584,8 +612,9 @@ export function sanitizeScreenDesign(screen: DesignScreen, value: unknown): Scre
     enabled: value.enabled === true,
     showSteps: value.showSteps !== false,
     ...(screen === "idle" ? { tapAnywhere: value.tapAnywhere !== false, coverDim: Math.round(num(value.coverDim, 0, 80) ?? 30) } : {}),
-    landscape: sanitizeBlocks(value.landscape, screen, "landscape"),
-    portrait: sanitizeBlocks(value.portrait, screen, "portrait"),
+    ...(screen === "capture" ? { frameBlock: true } : {}),
+    landscape: screen === "capture" && value.frameBlock !== true ? withFramePreview(sanitizeBlocks(value.landscape, screen, "landscape"), "landscape") : sanitizeBlocks(value.landscape, screen, "landscape"),
+    portrait: screen === "capture" && value.frameBlock !== true ? withFramePreview(sanitizeBlocks(value.portrait, screen, "portrait"), "portrait") : sanitizeBlocks(value.portrait, screen, "portrait"),
   };
 }
 
