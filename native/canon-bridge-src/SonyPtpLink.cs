@@ -59,6 +59,8 @@ public sealed class SonyPtpLink : IDisposable
     private object? _item;
     private IWiaItemExtras? _ex;
     public bool IsOpen => _ex != null;
+    /// <summary>Alasan Open/GetDeviceInfo terakhir gagal, untuk log dan pesan di layar.</summary>
+    public string LastFailure { get; private set; } = "";
 
     public static int SizeOf(ushort type) => type switch { 1 or 2 => 1, 3 or 4 => 2, 5 or 6 => 4, 7 or 8 => 8, _ => 0 };
 
@@ -85,10 +87,11 @@ public sealed class SonyPtpLink : IDisposable
         var mgr = (IWiaDevMgr)Activator.CreateInstance(mgrType)!;
         try
         {
-            if (mgr.CreateDevice(deviceId, out var item) != 0) return false;
+            var hr = mgr.CreateDevice(deviceId, out var item);
+            if (hr != 0) { LastFailure = $"CreateDevice WIA 0x{hr:X8}"; return false; }
             _item = item;
             _ex = item as IWiaItemExtras;
-            if (_ex == null) { Close(); return false; }
+            if (_ex == null) { LastFailure = "perangkat tidak menerima perintah PTP (IWiaItemExtras)"; Close(); return false; }
             return true;
         }
         finally { Marshal.ReleaseComObject(mgr); }
@@ -144,7 +147,7 @@ public sealed class SonyPtpLink : IDisposable
     public PtpDeviceInfo? GetDeviceInfo()
     {
         var r = Tx(OpGetDeviceInfo, Array.Empty<uint>(), false, null, 0x1000);
-        if (!r.Ok || r.Data.Length < 30) return null;
+        if (!r.Ok || r.Data.Length < 30) { LastFailure = $"GetDeviceInfo {r.Describe()}, {r.Data.Length} byte"; return null; }
         try
         {
             var d = r.Data; var o = 2;

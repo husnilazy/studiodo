@@ -136,9 +136,9 @@ public sealed class SonyPtpCamera : ICameraBackend, IYieldingBackend, IRawCaptur
         foreach (var id in ids)
         {
             if (_rejectCount.GetValueOrDefault(id) >= 5) continue; // bukan kamera Sony / tidak bisa PTP
-            if (!_link.Open(id)) { _rejectCount[id] = _rejectCount.GetValueOrDefault(id) + 1; continue; }
+            if (!_link.Open(id)) { Reject(id); continue; }
             var info = _link.GetDeviceInfo();
-            if (info == null) { _link.Close(); _rejectCount[id] = _rejectCount.GetValueOrDefault(id) + 1; continue; }
+            if (info == null) { _link.Close(); Reject(id); continue; }
             if (!info.Manufacturer.Contains("Sony", StringComparison.OrdinalIgnoreCase)) { _link.Close(); _rejectCount[id] = 99; continue; }
             if (!info.Operations.Contains(SonyPtpLink.OpConnect))
             {
@@ -161,6 +161,14 @@ public sealed class SonyPtpCamera : ICameraBackend, IYieldingBackend, IRawCaptur
             Console.WriteLine($"[canon-bridge] kamera Sony terhubung lewat PTP: {_name} ({props.Count} properti)");
             return;
         }
+    }
+
+    // Gagal dibuka bukan selalu salah perangkat (kamera baru dicolok, WIA baru dimulai ulang): catat alasannya.
+    private void Reject(string id)
+    {
+        _rejectCount[id] = _rejectCount.GetValueOrDefault(id) + 1;
+        LastError = $"Kamera di USB belum bisa dibuka ({_link.LastFailure})";
+        Console.WriteLine($"[canon-bridge] Sony PTP gagal membuka perangkat (percobaan {_rejectCount[id]}): {_link.LastFailure}");
     }
 
     private Dictionary<ushort, PtpProp>? Refresh()
