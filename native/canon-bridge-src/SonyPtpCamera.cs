@@ -12,7 +12,7 @@ public interface IYieldingBackend
 // Mesin Sony via PTP langsung (WIA Escape), untuk kamera yang TIDAK ada di daftar Camera Remote SDK
 // (mis. a6600). Protokol dan kode properti dari contoh "Camera Remote Command" Sony (PTP v2).
 // Satu thread STA memegang semua COM/WIA; pekerjaan diantre lewat Run<T>() seperti mesin lain.
-public sealed class SonyPtpCamera : ICameraBackend, IYieldingBackend
+public sealed class SonyPtpCamera : ICameraBackend, IYieldingBackend, IRawCapture
 {
     private readonly BlockingCollection<Action> _queue = new();
     private readonly Thread _thread;
@@ -181,14 +181,50 @@ public sealed class SonyPtpCamera : ICameraBackend, IYieldingBackend
         if (!r.Ok) throw new InvalidOperationException($"Kamera menolak perintah {what} ({r.Describe()})");
     }
 
-    public async Task<byte[]> CaptureAsync(TimeSpan timeout)
+    public Task<byte[]> CaptureAsync(TimeSpan timeout) => CaptureAsync(timeout, false);
+
+    public async Task<byte[]> CaptureAsync(TimeSpan timeout, bool raw)
     {
         var afMs = int.TryParse(Environment.GetEnvironmentVariable("SONY_AF_MS"), out var v) ? v : 500;
-        var (bytes, name) = await Run(() => CaptureNow(timeout, afMs));
-        var ext = Path.GetExtension(name).ToLowerInvariant();
-        if (ext is not (".jpg" or ".jpeg" or ""))
-            throw new InvalidOperationException($"Kamera menyimpan {ext} — ubah kualitas gambar ke JPEG di menu kamera");
-        return bytes;
+        var files = await Run(() =>
+        {
+            var first = CaptureNow(timeout, afMs);
+            var all = new List<(byte[] bytes, string name)> { first };
+            all.AddRange(DrainRest());
+            return all;
+        });
+        static bool IsRaw(string name) => Path.GetExtension(name).Equals(".arw", StringComparison.OrdinalIgnoreCase);
+        static bool IsJpeg(string name) => Path.GetExtension(name).ToLowerInvariant() is ".jpg" or ".jpeg" or "";
+        if (raw)
+        {
+            var found = files.FirstOrDefault(f => IsRaw(f.name));
+            if (found.bytes != null) return found.bytes;
+        }
+        var jpeg = files.FirstOrDefault(f => IsJpeg(f.name));
+        if (jpeg.bytes != null) return jpeg.bytes;
+        throw new InvalidOperationException($"Kamera menyimpan {Path.GetExtension(files[0].name)} — ubah kualitas gambar ke JPEG di menu kamera");
+    }
+
+    // RAW+JPEG menghasilkan dua file per jepretan. Sisanya harus diambil juga, kalau tidak jepretan berikutnya kacau.
+    // Objek hanya ditanyakan selama flag 0x8000 menyala (lihat catatan di CaptureNow).
+    private List<(byte[] bytes, string name)> DrainRest()
+    {
+        var rest = new List<(byte[] bytes, string name)>();
+        var deadline = Environment.TickCount64 + 1500;
+        while (rest.Count < 3 && Environment.TickCount64 < deadline)
+        {
+            Thread.Sleep(120);
+            var p = Refresh();
+            if (p == null) break;
+            if (!p.TryGetValue(ShootFileInfo, out var sf) || (sf.Current & 0x8000) == 0) continue;
+            var info = _link.GetObjectInfo(SonyPtpLink.ShotObject);
+            if (info == null) break;
+            var data = _link.GetObject(SonyPtpLink.ShotObject, (int)info.Value.size);
+            if (data == null || data.Length < info.Value.size) break;
+            rest.Add((data.AsSpan(0, (int)info.Value.size).ToArray(), info.Value.name));
+            deadline = Environment.TickCount64 + 1500;
+        }
+        return rest;
     }
 
     private (byte[] bytes, string name) CaptureNow(TimeSpan timeout, int afMs)

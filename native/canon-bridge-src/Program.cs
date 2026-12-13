@@ -47,6 +47,7 @@ app.MapGet("/health", () => Results.Json(new
     camera = camera.CameraName,
     error = camera.LastError,
     engineFilter,
+    raw = camera.SupportsRaw,
 }, json));
 
 app.MapPost("/capture", async (HttpContext ctx) =>
@@ -56,8 +57,11 @@ app.MapPost("/capture", async (HttpContext ctx) =>
     using var _ = ctx.Request.Body;
     try
     {
-        var jpeg = await camera.CaptureAsync(TimeSpan.FromSeconds(25));
-        return Results.File(jpeg, "image/jpeg");
+        // ?raw=1 = pemanggil sanggup menerima RAW (SELF STUDIODO); tanpa itu perilaku lama (JPEG) tidak berubah.
+        var raw = ctx.Request.Query["raw"] == "1";
+        var photo = await camera.CaptureAsync(TimeSpan.FromSeconds(25), raw);
+        var isRaw = photo.Length > 4 && photo[0] == (byte)'I' && photo[1] == (byte)'I' && photo[2] == 42 && photo[3] == 0;
+        return Results.File(photo, isRaw ? "image/x-sony-arw" : "image/jpeg");
     }
     catch (Exception ex)
     {

@@ -10,6 +10,13 @@ public sealed record PropState(string? Value, List<string> Choices, string? Erro
 
 // Satu mesin kamera (Canon EDSDK, Sony Camera Remote SDK, ...). Semua implementasi
 // memegang thread kamera sendiri; pemanggil HTTP boleh memanggil dari thread mana pun.
+/// <summary>Mesin yang bisa menyerahkan file RAW (bukan hanya JPEG). Opsional; mesin lain tetap JPEG saja.</summary>
+public interface IRawCapture
+{
+    /// <summary>raw=true: kembalikan file RAW bila kamera membuatnya (RAW atau RAW+JPEG), selain itu JPEG.</summary>
+    Task<byte[]> CaptureAsync(TimeSpan timeout, bool raw);
+}
+
 public interface ICameraBackend : IDisposable
 {
     string Engine { get; }
