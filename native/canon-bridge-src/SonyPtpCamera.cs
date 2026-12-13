@@ -197,10 +197,22 @@ public sealed class SonyPtpCamera : ICameraBackend, IYieldingBackend
         var props = Refresh() ?? throw new InvalidOperationException("Kamera tidak merespons");
         var manual = props.TryGetValue(FocusModeCode, out var fm) && fm.Current == 1;
         var useAf = !manual && afMs > 0;
-        // Foto lama (kalau ada) dicatat supaya tidak salah mengambilnya. JANGAN menanyakan objek foto kalau kamera belum
-        // punya satu pun (flag 0x8000 di D215 mati): kamera menolak dan seluruh sesi PTP rusak sampai disambung ulang.
-        (uint size, string name)? before = props.TryGetValue(ShootFileInfo, out var sf0) && (sf0.Current & 0x8000) != 0
-            ? _link.GetObjectInfo(SonyPtpLink.ShotObject) : null;
+        // Jepretan yang tidak pernah diambil PC (mis. dari tombol kamera/remote) tertahan di antrean kamera dan akan
+        // terus menutupi foto baru. Kosongkan dulu. Objek foto HANYA boleh ditanyakan saat flag 0x8000 di D215 menyala:
+        // tanpa itu kamera menolak dan seluruh sesi PTP rusak sampai disambung ulang.
+        var stale = 0;
+        while (stale < 30 && props != null && props.TryGetValue(ShootFileInfo, out var sf0) && (sf0.Current & 0x8000) != 0)
+        {
+            var old = _link.GetObjectInfo(SonyPtpLink.ShotObject);
+            if (old == null || _link.GetObject(SonyPtpLink.ShotObject, (int)old.Value.size) == null) break;
+            stale++;
+            Thread.Sleep(120);
+            props = Refresh();
+        }
+        if (stale > 0) Console.WriteLine($"[canon-bridge] {stale} foto lama di antrean kamera dibuang sebelum memotret");
+        // Antrean belum kosong: jangan memotret, nanti foto lama (bisa milik pelanggan sebelumnya) terkirim sebagai foto baru.
+        if (props == null || (props.TryGetValue(ShootFileInfo, out var left) && (left.Current & 0x8000) != 0))
+            throw new InvalidOperationException("Foto lama di kamera belum bisa dikosongkan - coba lagi");
 
         var s1Down = false;
         try
@@ -225,7 +237,6 @@ public sealed class SonyPtpCamera : ICameraBackend, IYieldingBackend
 
             var info = _link.GetObjectInfo(SonyPtpLink.ShotObject);
             if (info == null) continue;
-            if (before != null && info.Value.size == before.Value.size && info.Value.name == before.Value.name) continue; // masih foto lama
             var data = _link.GetObject(SonyPtpLink.ShotObject, (int)info.Value.size);
             if (data == null || data.Length < info.Value.size) throw new IOException("Foto dari kamera tidak terunduh penuh");
             return (data.AsSpan(0, (int)info.Value.size).ToArray(), info.Value.name);

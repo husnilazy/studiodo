@@ -492,7 +492,16 @@ export default function SesiFoto() {
       // Cameras forget settings changed over USB after a power cycle — push the booth's saved preset again.
       void applyCameraPreset(bridgeUrl, useBoothConfig.getState().config.cameraPreset);
       setLiveViewStarting(false);
+      let lastRestart = Date.now();
       while (!controller.signal.aborted) {
+        // The bridge switches live view off by itself (no requests for a while, or the camera dropped and came back)
+        // and only answers 204 from then on: once the feed is confirmed lost, ask it to start again every few seconds.
+        if (liveViewFailStreakRef.current >= 8 && Date.now() - lastRestart >= 5000) {
+          const restarted = await startTetherLiveView(bridgeUrl);
+          lastRestart = Date.now();
+          if (controller.signal.aborted) return;
+          if (restarted) void applyCameraPreset(bridgeUrl, useBoothConfig.getState().config.cameraPreset);
+        }
         setLiveViewUrl(`${bridgeUrl}/liveview.jpg?ts=${Date.now()}`);
         // Back off once the feed is confirmed lost — no point hammering a
         // dead bridge/camera at 140ms while waiting for it to come back.
