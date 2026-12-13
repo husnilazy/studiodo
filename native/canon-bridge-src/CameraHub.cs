@@ -50,6 +50,8 @@ public sealed class CameraHub : ICameraBackend
     public bool SupportsRaw => Pick() is IRawCapture;
     public Task<byte[]> CaptureAsync(TimeSpan timeout, bool raw) =>
         Require() is IRawCapture capable ? capable.CaptureAsync(timeout, raw) : Require().CaptureAsync(timeout);
+    public bool SupportsTether => Pick() is ITetherCapture;
+    public byte[]? NextTethered(string session) => (Pick() as ITetherCapture)?.NextTethered(session);
     public Task<bool> FocusAsync() => Require().FocusAsync();
     public Task<bool> DriveFocusAsync(bool far, int step) => Require().DriveFocusAsync(far, step);
     public Task<bool> StartLiveAsync(TimeSpan wait) => Require().StartLiveAsync(wait);

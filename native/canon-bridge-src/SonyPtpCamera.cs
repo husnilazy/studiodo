@@ -12,8 +12,17 @@ public interface IYieldingBackend
 // Mesin Sony via PTP langsung (WIA Escape), untuk kamera yang TIDAK ada di daftar Camera Remote SDK
 // (mis. a6600). Protokol dan kode properti dari contoh "Camera Remote Command" Sony (PTP v2).
 // Satu thread STA memegang semua COM/WIA; pekerjaan diantre lewat Run<T>() seperti mesin lain.
-public sealed class SonyPtpCamera : ICameraBackend, IYieldingBackend, IRawCapture
+public sealed class SonyPtpCamera : ICameraBackend, IYieldingBackend, IRawCapture, ITetherCapture
 {
+    // Mode tether: aktif selama /tether/next ditanya paling lambat tiap TetherLapse.
+    private const int TetherLapse = 10_000;
+    private readonly object _tetherLock = new();
+    private readonly List<(byte[] bytes, string name, long at)> _tethered = new();
+    private long _tetherPolled = long.MinValue / 2;
+    private string _tetherSession = "";
+    private volatile bool _tetherFlush;
+    private (string stem, string ext, long at) _lastShot;
+
     private readonly BlockingCollection<Action> _queue = new();
     private readonly Thread _thread;
     private readonly SonyPtpLink _link = new();
@@ -65,7 +74,7 @@ public sealed class SonyPtpCamera : ICameraBackend, IYieldingBackend, IRawCaptur
     {
         try
         {
-            long lastGrab = 0, lastBeat = Environment.TickCount64;
+            long lastGrab = 0, lastBeat = Environment.TickCount64, lastTether = 0;
             while (!_stop)
             {
                 if (_queue.TryTake(out var job, 10)) { job(); continue; }
@@ -82,6 +91,8 @@ public sealed class SonyPtpCamera : ICameraBackend, IYieldingBackend, IRawCaptur
                     if (now - _liveLastRequest > EdsCamera.LiveIdleStop.TotalMilliseconds) { _liveWanted = false; _liveFrame = null; }
                     else if (now - lastGrab >= 50) { lastGrab = now; GrabLiveFrame(); }
                 }
+
+                if (TetherActive && now - lastTether >= 400) { lastTether = now; PollTether(); }
 
                 // Detak: sekaligus mendeteksi kamera yang dicabut/mati. Saat live view, frame sudah jadi tanda hidup.
                 if (now - lastBeat >= (_liveWanted ? 5000 : 2500)) { lastBeat = now; Refresh(); }
@@ -170,6 +181,81 @@ public sealed class SonyPtpCamera : ICameraBackend, IYieldingBackend, IRawCaptur
         if (!_connected) throw new InvalidOperationException("Kamera tidak terhubung");
     }
 
+    // ---- tether (tombol kamera / remote) ------------------------------------------------------
+
+    private bool TetherActive => Environment.TickCount64 - Interlocked.Read(ref _tetherPolled) < TetherLapse;
+
+    public byte[]? NextTethered(string session)
+    {
+        var now = Environment.TickCount64;
+        var previous = Interlocked.Exchange(ref _tetherPolled, now);
+        lock (_tetherLock)
+        {
+            // Sesi baru, atau lama tidak ditanya: foto yang tertahan bisa milik pelanggan sebelumnya.
+            if (now - previous >= TetherLapse || session != _tetherSession)
+            {
+                _tetherSession = session;
+                _tethered.Clear();
+                _tetherFlush = true;
+                return null;
+            }
+            // Tunggu sebentar: pasangan RAW dari jepretan RAW+JPEG bisa menyusul.
+            if (_tethered.Count == 0 || now - _tethered[0].at < 700) return null;
+            var first = _tethered[0].bytes;
+            _tethered.RemoveAt(0);
+            return first;
+        }
+    }
+
+    private void Keep(byte[] bytes, string name)
+    {
+        var now = Environment.TickCount64;
+        var stem = Path.GetFileNameWithoutExtension(name);
+        var ext = Path.GetExtension(name).ToLowerInvariant();
+        lock (_tetherLock)
+        {
+            // RAW+JPEG menghasilkan dua file per jepretan: simpan RAW-nya saja.
+            if (stem == _lastShot.stem && ext != _lastShot.ext && now - _lastShot.at < 4000)
+            {
+                if (ext == ".arw" && _tethered.Count > 0) _tethered[^1] = (bytes, name, now);
+                if (ext == ".arw") _lastShot = (stem, ext, now);
+                return;
+            }
+            _lastShot = (stem, ext, now);
+            _tethered.Add((bytes, name, now));
+            if (_tethered.Count > 40) _tethered.RemoveAt(0);
+        }
+    }
+
+    /// <summary>Satu foto dari antrean kamera, atau null bila kosong. Objek hanya ditanyakan saat flag 0x8000 menyala.</summary>
+    private (byte[] bytes, string name)? Grab(Dictionary<ushort, PtpProp>? props)
+    {
+        if (props == null || !props.TryGetValue(ShootFileInfo, out var flag) || (flag.Current & 0x8000) == 0) return null;
+        var info = _link.GetObjectInfo(SonyPtpLink.ShotObject);
+        if (info == null) return null;
+        var data = _link.GetObject(SonyPtpLink.ShotObject, (int)info.Value.size);
+        if (data == null || data.Length < info.Value.size) return null;
+        return (data.AsSpan(0, (int)info.Value.size).ToArray(), info.Value.name);
+    }
+
+    private void PollTether()
+    {
+        var props = Refresh();
+        if (_tetherFlush)
+        {
+            var dropped = 0;
+            while (dropped < 30 && Grab(props) != null) { dropped++; Thread.Sleep(120); props = Refresh(); }
+            if (dropped > 0) Console.WriteLine($"[canon-bridge] {dropped} foto lama dibuang saat tether mulai");
+            _tetherFlush = false;
+            return;
+        }
+        if (Grab(props) is { } shot)
+        {
+            Keep(shot.bytes, shot.name);
+            Console.WriteLine($"[canon-bridge] jepretan dari kamera diambil: {shot.name} ({shot.bytes.Length / 1024} KB)");
+        }
+    }
+
     // ---- foto --------------------------------------------------------------------------------
 
     private const ushort S1 = 0xD2C1, S2 = 0xD2C2, ShootFileInfo = 0xD215, FocusModeCode = 0x500A;
@@ -237,6 +323,8 @@ public sealed class SonyPtpCamera : ICameraBackend, IYieldingBackend, IRawCaptur
         // terus menutupi foto baru. Kosongkan dulu. Objek foto HANYA boleh ditanyakan saat flag 0x8000 di D215 menyala:
         // tanpa itu kamera menolak dan seluruh sesi PTP rusak sampai disambung ulang.
         var stale = 0;
+        if (TetherActive && !_tetherFlush)
+            for (var n = 0; n < 30 && Grab(props) is { } waiting; n++) { Keep(waiting.bytes, waiting.name); Thread.Sleep(120); props = Refresh(); }
         while (stale < 30 && props != null && props.TryGetValue(ShootFileInfo, out var sf0) && (sf0.Current & 0x8000) != 0)
         {
             var old = _link.GetObjectInfo(SonyPtpLink.ShotObject);

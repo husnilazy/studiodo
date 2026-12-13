@@ -17,6 +17,16 @@ public interface IRawCapture
     Task<byte[]> CaptureAsync(TimeSpan timeout, bool raw);
 }
 
+/// <summary>
+/// Mesin yang bisa menyerahkan jepretan dari tombol kamera / remote (mode tether). Hanya aktif selama pemanggil
+/// terus bertanya; kiosk tidak pernah memanggilnya, jadi perilaku lama tidak berubah.
+/// </summary>
+public interface ITetherCapture
+{
+    /// <summary>Foto berikutnya yang belum diambil, atau null. Ganti session = foto yang tertahan sebelumnya dibuang.</summary>
+    byte[]? NextTethered(string session);
+}
+
 public interface ICameraBackend : IDisposable
 {
     string Engine { get; }

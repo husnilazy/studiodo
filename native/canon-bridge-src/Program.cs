@@ -48,7 +48,17 @@ app.MapGet("/health", () => Results.Json(new
     error = camera.LastError,
     engineFilter,
     raw = camera.SupportsRaw,
+    tether = camera.SupportsTether,
 }, json));
+
+// Jepretan dari tombol kamera/remote. 204 = belum ada. Selama ditanya berkala, bridge mengambil foto dari kamera.
+app.MapGet("/tether/next", (string? session) =>
+{
+    var photo = camera.NextTethered(session ?? "");
+    if (photo == null) return Results.NoContent();
+    var isRaw = photo.Length > 4 && photo[0] == (byte)'I' && photo[1] == (byte)'I' && photo[2] == 42 && photo[3] == 0;
+    return Results.File(photo, isRaw ? "image/x-sony-arw" : "image/jpeg");
+});
 
 app.MapPost("/capture", async (HttpContext ctx) =>
 {
