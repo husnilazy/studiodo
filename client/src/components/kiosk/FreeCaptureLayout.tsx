@@ -2,9 +2,10 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type R
 import { motion } from "framer-motion";
 import { Icon } from "./Icons";
 import StepProgress from "./StepProgress";
+import { IS_DESIGNER_PREVIEW } from "@/lib/previewMode";
 import CaptureFramePreview, { type CaptureFramePreviewData } from "./CaptureFramePreview";
 import { BlockBox, BlockButton, CustomBlockContent, PILL, isStyled, surface, textSize, tint } from "./FreeBlocks";
-import { photoColumns, type DesignOrientation, type ScreenBlock, type ScreenDesign } from "../../../../server/lib/screenDesign";
+import { photoColumns, withoutFramePreview, type DesignOrientation, type ScreenBlock, type ScreenDesign } from "../../../../server/lib/screenDesign";
 import type { BrandTheme } from "../../../../server/lib/kioskTheme";
 
 // Renders the photo session screen from the tenant's free layout (see server/lib/screenDesign.ts). Only drawing lives
@@ -205,8 +206,16 @@ function LiveBlock({ block, props }: { block: ScreenBlock; props: FreeCapturePro
   );
 }
 
-export default function FreeCaptureLayout(props: FreeCaptureProps) {
-  const blocks = props.design[props.orientation];
+// In the editor no frame is chosen, so the block shows a stand-in the tenant can see and arrange.
+const SAMPLE_FRAME: Omit<CaptureFramePreviewData, "canvasRef"> = {
+  name: "Frame", canvasWidth: 400, canvasHeight: 1200, photoUrls: [], photoMap: {}, currentSlot: 0, total: 3,
+  slots: [0, 1, 2].map((i) => ({ x: 0.07, y: 0.03 + i * 0.31, w: 0.86, h: 0.28 })),
+};
+
+export default function FreeCaptureLayout(input: FreeCaptureProps) {
+  const sample = !input.framePreview && IS_DESIGNER_PREVIEW;
+  const props: FreeCaptureProps = sample ? { ...input, framePreview: { ...SAMPLE_FRAME, canvasRef: null } } : input;
+  const blocks = props.framePreview ? props.design[props.orientation] : withoutFramePreview(props.design[props.orientation]);
   const filters = props.filters;
   return (
     <>
