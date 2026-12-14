@@ -43,16 +43,12 @@ const FILTER_ORDER: CameraFilter[] = ["normal", "bw", "warm", "cool", "vintage",
 // not a display bug. Settled back to a more modest bump — still clearly
 // better than the original 1600ms/480px/720p, but far less likely to choke a
 // weak CPU right when it matters. See [[gif-video-quality-and-blank-preview-fix]].
-// Clips now record the pose, not the button tap: manual mode waits CLIP_MANUAL_START_DELAY_MS after the customer
-// presses the shutter (so the reach-for-the-button motion is skipped), auto mode starts the moment the countdown
-// does. Either way the clip runs up to the shot plus CLIP_TAIL_MS, and never starts earlier than
-// CLIP_MAX_PRE_MS before it so a long countdown doesn't make a long clip.
-const CLIP_MANUAL_START_DELAY_MS = 1500;
-const CLIP_MIN_PRE_MS = 800;
-const CLIP_MAX_PRE_MS = 2500;
-const CLIP_TAIL_MS = 600;
+// Every clip works like a Live Photo: it starts when the shot is triggered (the customer's tap in manual mode, the
+// start of the countdown in auto mode) and runs on for CLIP_TAIL_MS after the picture, so the reaction is in it too.
+const CLIP_MAX_PRE_MS = 8_000; // a very long countdown is cut to its last seconds
+const CLIP_TAIL_MS = 1_500;
 const SLOT_CLIP_FALLBACK_MS = 2000;
-const SLOT_CLIP_GIF_FRAME_INTERVAL_MS = 120; // ~8fps — smooth enough for a loop, keeps file size/encode time small
+const SLOT_CLIP_GIF_FRAME_INTERVAL_MS = 125; // ~8fps — smooth enough for a loop, keeps file size/encode time small
 const GIF_MAX_WIDTH = 420; // smaller GIFs encode and upload much faster; slots are small anyway
 // MediaRecorder has no sane default bitrate — leaving it unset produced the
 // muddy, blocky "kualitas jelek" complaint regardless of resolution. This is
@@ -62,13 +58,14 @@ const SLOT_VIDEO_BITRATE = 6_000_000;
 // The "video" output is the whole photo session recorded in one take (not 2 s clips): HD, and a bitrate that keeps a
 // few minutes of footage to a size that uploads in reasonable time (the server re-encodes it to a phone-friendly MP4).
 const SESSION_VIDEO_BITRATE = 4_500_000;
-const GIF_TIMELAPSE_DELAY_MS = 120; // GIF frame spacing (~8 fps)
+const GIF_FRAME_DELAY_MS = 125; // GIF frame spacing (~8 fps)
+const GIF_MAX_FRAMES = 56; // long segments get a wider spacing instead of a bigger file
 const RAW_RECORD_WIDTH = 640; // the continuous live-view take is recorded this wide (slots are ~300 px, so this is plenty and far cheaper to encode/decode)
 const RAW_RECORD_BITRATE = 2_000_000;
-const SEGMENT_MAX_MS = 4_000; // each slot plays at most this much footage, ending at its shot (keeps the compose pass short)
-const COMPOSE_PLAYBACK_RATE = 2; // the compose pass runs in real time, so playing the segments faster makes the wait shorter (a quick timelapse)
-const SEGMENT_TAIL_MS = 500; // a moment after the shot stays in the segment
-const COMPOSE_HARD_LIMIT_MS = 8_000;
+const SEGMENT_MAX_MS = CLIP_MAX_PRE_MS; // footage before the shot, at most
+const SEGMENT_TAIL_MS = CLIP_TAIL_MS;
+const VIDEO_MIN_MS = 8_000; // a short take is played twice so the video does not feel like a blink
+const COMPOSE_HARD_LIMIT_MS = 22_000; // the compose pass runs in real time, in the background
 
 const yieldToUi = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
@@ -201,6 +198,8 @@ export default function SesiFoto() {
   // One continuous recording of the whole session (the package's "video"); null until the first countdown starts.
   const sessionRecRef = useRef<{ recorder: MediaRecorder; chunks: Blob[]; mimeType: string; stopDrawing?: () => void; done: Promise<Blob | null>; startedAt: number } | null>(null);
   // When each photo was taken, in ms from the start of the session recording (index = photo number).
+  // When each shot was triggered, on the session recording's clock: its clip starts there.
+  const pressTimesRef = useRef<number[]>([]);
   const shotTimesRef = useRef<number[]>([]);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [cameraReady, setCameraReady] = useState(false);
@@ -892,6 +891,7 @@ export default function SesiFoto() {
         recorder.onerror = () => { stopDrawing(); resolve(null); };
       });
       shotTimesRef.current = [];
+      pressTimesRef.current = [];
       recorder.start(500);
       sessionRecRef.current = { recorder, chunks, mimeType, stopDrawing, done, startedAt: performance.now() };
     } catch (error) {
@@ -909,7 +909,7 @@ export default function SesiFoto() {
   };
 
   /** Plays every photo's segment of the session recording at once inside the frame; returns the video and GIF frames of that pass. */
-  const composeSimultaneous = async (raw: Blob, wantGif: boolean): Promise<{ video: Blob | null; gifFrames: GifFrame[] }> => {
+  const composeSimultaneous = async (raw: Blob, wantGif: boolean): Promise<{ video: Blob | null; gifFrames: GifFrame[]; gifDelayMs?: number }> => {
     const tpl = template;
     if (!tpl?.slots?.length) return { video: null, gifFrames: [] };
     const state = useKioskSession.getState();
@@ -921,15 +921,13 @@ export default function SesiFoto() {
       const photoImages = new Map<number, HTMLImageElement>();
       await Promise.all(state.photoUrls.map(async (photoUrl, index) => { if (photoUrl) { const image = await loadImage(photoUrl).catch(() => null); if (image) photoImages.set(index, image); } }));
 
-      // Segment per template slot: [startMs, endMs] of the raw take that belongs to that slot's photo.
-      const times = shots.map((t, index) => ({ t, index })).filter((x) => typeof x.t === "number") as { t: number; index: number }[];
+      // Segment per template slot: from the moment its shot was triggered until a moment after the picture.
       const segments = tpl.slots.map((_, slotIndex) => {
         const shot = state.templatePhotoMap[slotIndex] ?? slotIndex;
         const end = shots[shot];
         if (typeof end !== "number") return null;
-        const previous = Math.max(-1, ...times.filter((x) => x.t < end).map((x) => x.t));
-        let start = Math.max(previous >= 0 ? previous + 400 : 0, end - SEGMENT_MAX_MS, 0);
-        if (end - start < 1500) start = Math.max(0, end - 2500);
+        const pressed = pressTimesRef.current[shot];
+        const start = Math.max(0, end - SEGMENT_MAX_MS, typeof pressed === "number" && pressed < end ? pressed : end - 3_000);
         return { shot, start, end: end + SEGMENT_TAIL_MS };
       });
       const longest = Math.max(0, ...segments.map((seg) => (seg ? seg.end - seg.start : 0)));
@@ -943,8 +941,6 @@ export default function SesiFoto() {
         video.playsInline = true;
         video.preload = "auto";
         video.src = url;
-        video.defaultPlaybackRate = COMPOSE_PLAYBACK_RATE;
-        video.playbackRate = COMPOSE_PLAYBACK_RATE;
         await new Promise<void>((resolve) => { video.onloadedmetadata = () => resolve(); video.onerror = () => resolve(); });
         video.currentTime = seg.start / 1000;
         await new Promise<void>((resolve) => { video.onseeked = () => resolve(); window.setTimeout(resolve, 1500); });
@@ -971,7 +967,7 @@ export default function SesiFoto() {
         else ctx.drawImage(src, (sw - cw) / 2, (sh - ch) / 2, cw, ch, x, y, w, h);
         ctx.restore();
       };
-      const draw = (elapsedMs: number) => {
+      const draw = () => {
         ctx.fillStyle = "#ffffff";
         ctx.fillRect(0, 0, outW, outH);
         ctx.filter = FILTER_CSS[state.filter] ?? "none";
@@ -981,7 +977,6 @@ export default function SesiFoto() {
           const video = players[i];
           if (seg && video && video.videoWidth) {
             if (!video.paused && video.currentTime * 1000 >= seg.end) video.pause(); // freeze on the shot moment
-            void elapsedMs;
             cover(video, video.videoWidth, video.videoHeight, x, y, w, h);
           } else {
             const photo = photoImages.get(segments[i]?.shot ?? state.templatePhotoMap[i] ?? i);
@@ -1006,26 +1001,38 @@ export default function SesiFoto() {
       recorder.ondataavailable = (event) => { if (event.data.size > 0) chunks.push(event.data); };
       const stopped = new Promise<void>((resolve) => { recorder.onstop = () => resolve(); recorder.onerror = () => resolve(); });
 
-      draw(0);
+      draw();
       recorder.start(500);
-      await Promise.all(players.map((video) => video?.play().catch(() => undefined)));
+      const play = () => Promise.all(players.map((video) => video?.play().catch(() => undefined)));
+      const rewind = () => players.forEach((video, i) => { const seg = segments[i]; if (video && seg) { video.pause(); video.currentTime = seg.start / 1000; } });
+      const loopMs = longest + 300; // shorter segments rest on their picture until everyone starts over
+      const loops = longest >= VIDEO_MIN_MS ? 1 : 2;
+      const gifDelayMs = Math.max(GIF_FRAME_DELAY_MS, Math.ceil(loopMs / GIF_MAX_FRAMES));
+      await play();
       const startedAt = performance.now();
-      let lastGif = -1000;
+      let lastGif = -gifDelayMs;
+      let loop = 0;
       await new Promise<void>((resolve) => {
         const timer = window.setInterval(() => {
           const elapsed = performance.now() - startedAt;
-          draw(elapsed);
-          if (smallCtx && small && elapsed - lastGif >= GIF_TIMELAPSE_DELAY_MS) {
+          if (loop + 1 < loops && elapsed >= (loop + 1) * loopMs) {
+            loop += 1;
+            rewind();
+            void play();
+          }
+          draw();
+          // The GIF repeats by itself, so one pass is enough for it.
+          if (smallCtx && small && loop === 0 && elapsed - lastGif >= gifDelayMs) {
             lastGif = elapsed;
             smallCtx.drawImage(canvas, 0, 0, gifW, gifH);
             gifFrames.push({ data: smallCtx.getImageData(0, 0, gifW, gifH).data, width: gifW, height: gifH });
           }
-          if (elapsed >= longest / COMPOSE_PLAYBACK_RATE + 400 || elapsed > COMPOSE_HARD_LIMIT_MS) { window.clearInterval(timer); resolve(); }
+          if (elapsed >= loops * loopMs || elapsed > COMPOSE_HARD_LIMIT_MS) { window.clearInterval(timer); resolve(); }
         }, 33);
       });
       recorder.stop();
       await stopped;
-      return { video: chunks.length > 0 ? new Blob(chunks, { type: mimeType }) : null, gifFrames };
+      return { video: chunks.length > 0 ? new Blob(chunks, { type: mimeType }) : null, gifFrames, gifDelayMs };
     } finally {
       videos.forEach((video) => { video.pause(); video.removeAttribute("src"); video.load(); });
       URL.revokeObjectURL(url);
@@ -1069,7 +1076,7 @@ export default function SesiFoto() {
           if (selectedPackage.hasGif && composed.gifFrames.length > 1) {
             setSavingStage("Membuat GIF…");
             await yieldToUi();
-            sessionGifBlob = await encodeGifAsync(composed.gifFrames, GIF_TIMELAPSE_DELAY_MS).catch((error) => { console.error("Gagal membuat GIF sesi", error); return null; });
+            sessionGifBlob = await encodeGifAsync(composed.gifFrames, composed.gifDelayMs ?? GIF_FRAME_DELAY_MS).catch((error) => { console.error("Gagal membuat GIF sesi", error); return null; });
           }
         } catch (error) {
           console.error("Gagal menyusun video sesi", error);
@@ -1187,7 +1194,7 @@ export default function SesiFoto() {
               videoBlob = await new Promise<Blob>((resolve) => {
                 recorder.onstop = () => resolve(new Blob(chunks, { type: mimeType }));
                 recorder.start();
-                window.setTimeout(() => recorder.stop(), Math.max(SLOT_CLIP_FALLBACK_MS, ...slotClipMsRef.current.filter(Boolean)) + 300);
+                window.setTimeout(() => recorder.stop(), Math.max(VIDEO_MIN_MS, SLOT_CLIP_FALLBACK_MS, ...slotClipMsRef.current.filter(Boolean)) + 300);
               });
               window.clearInterval(drawTimer);
             }
@@ -1246,20 +1253,17 @@ export default function SesiFoto() {
     captureLockRef.current = true;
     setCaptureNotice(null);
     startSessionRecording();
+    if (sessionRecRef.current) pressTimesRef.current[currentSlot] = Math.round(performance.now() - sessionRecRef.current.startedAt);
     if (cameraMode === "tether") {
       setFocusing(true);
       focusTetherCamera(config.tetherBridgeUrl)
         .catch((error) => showCaptureNotice(error instanceof Error ? error.message : "Autofocus kamera gagal."))
         .finally(() => setFocusing(false));
     }
-    // Record the pose, not the tap (see the CLIP_* constants): auto mode starts with the countdown, manual mode skips
-    // the first CLIP_MANUAL_START_DELAY_MS so the customer reaching for the shutter button isn't in the clip.
+    // Live-Photo style (see the CLIP_* constants): recording runs from this trigger through the shot and a little after.
     const countdownMs = config.countdownSeconds * 1000;
     const clipSlot = currentSlot;
-    const startDelay = Math.max(
-      autoMode ? 0 : Math.min(CLIP_MANUAL_START_DELAY_MS, Math.max(0, countdownMs - CLIP_MIN_PRE_MS)),
-      countdownMs - CLIP_MAX_PRE_MS,
-    );
+    const startDelay = Math.max(0, countdownMs - CLIP_MAX_PRE_MS);
     const clipDuration = countdownMs - startDelay + CLIP_TAIL_MS;
     window.setTimeout(() => {
       pendingClipsRef.current.push(captureSlotClip(clipSlot, clipDuration).catch((error) => console.error(`Gagal merekam klip slot ${clipSlot}`, error)));
