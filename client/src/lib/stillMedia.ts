@@ -1,5 +1,6 @@
 import type { GifFrame } from "@/lib/gifEncoder";
 import { loadImage, renderTemplate } from "@/lib/output";
+import { rotatedPhotoMap } from "@/lib/rotatedPhotoMap";
 import type { LocalTemplate } from "@/lib/templateStore";
 import type { CameraFilter } from "@/lib/sessionStore";
 
@@ -10,13 +11,6 @@ export const STILL_FRAME_MS = 600;
 const GIF_WIDTH = 420;
 const VIDEO_WIDTH = 720;
 const VIDEO_MIN_MS = 8_000;
-
-/** Which photo each frame slot shows on tick `k`: every photo moves through the slots, so the picture is never still. */
-export function rotatedPhotoMap(slotCount: number, photoCount: number, k: number): Record<number, number> {
-  const map: Record<number, number> = {};
-  for (let slot = 0; slot < slotCount; slot++) map[slot] = (slot + k) % photoCount;
-  return map;
-}
 
 /** One picture per photo: the frame with the photos moved along one slot, or (without a frame) the photo itself. */
 async function renderStills(photos: string[], template: LocalTemplate | undefined, filterCss: string, filter: CameraFilter, mirror: boolean): Promise<HTMLCanvasElement[]> {

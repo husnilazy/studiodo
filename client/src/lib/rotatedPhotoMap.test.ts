@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { rotatedPhotoMap } from "./stillMedia";
+import { rotatedPhotoMap } from "./rotatedPhotoMap";
 
 describe("rotatedPhotoMap", () => {
   it("moves every photo one slot along per tick and wraps around", () => {
