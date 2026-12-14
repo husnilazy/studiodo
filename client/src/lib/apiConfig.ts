@@ -46,12 +46,47 @@ export function defaultApiBaseUrl(pageProtocol: string | undefined, baked: strin
 
 const DEFAULT_API_BASE_URL = defaultApiBaseUrl(globalThis.location?.protocol, import.meta.env.VITE_DEFAULT_API_BASE_URL as string | undefined);
 
-export function getApiBaseUrl(): string {
+// The PC that hosts the server often runs a booth too. Going out to the public address and back to the same machine only
+// adds an internet route that can fail (some providers drop much of the traffic to the public address), so the desktop app
+// talks to the server on this PC directly when there is one. Only the built-in public address is replaced: a server the
+// operator typed in is always respected.
+export const LOCAL_SERVER_URL = "http://localhost:4050/api";
+const LOCAL_PROBE_TIMEOUT_MS = 800;
+const LOCAL_PROBE_EVERY_MS = 30_000; // the server service may still be starting when the booth app opens after a reboot
+let localServerUrl: string | null = null;
+
+export async function detectLocalServer(): Promise<boolean> {
+  if (localServerUrl) return true;
+  if (!globalThis.window?.studiodo || !/^https:/i.test(DEFAULT_API_BASE_URL) || getConfiguredApiBaseUrl() !== DEFAULT_API_BASE_URL) return false;
+  try {
+    const res = await fetch(`${LOCAL_SERVER_URL}/health`, { cache: "no-store", signal: AbortSignal.timeout(LOCAL_PROBE_TIMEOUT_MS) });
+    const body = (await res.json()) as { service?: string };
+    if (res.ok && body.service === "studiodo-server") localServerUrl = LOCAL_SERVER_URL;
+  } catch {
+    // no server on this PC: keep the public address
+  }
+  return localServerUrl !== null;
+}
+
+/** Looks once before the app starts, then keeps looking until the server on this PC answers (if there ever is one). */
+export async function startLocalServerDetection(): Promise<void> {
+  if (await detectLocalServer()) return;
+  if (!globalThis.window?.studiodo) return;
+  const timer = setInterval(() => void detectLocalServer().then((found) => { if (found) clearInterval(timer); }), LOCAL_PROBE_EVERY_MS);
+}
+
+/** The address that was set up (or the built-in one), without the same-PC shortcut: what the pairing screen shows and keeps. */
+export function getConfiguredApiBaseUrl(): string {
   const stored = readLocalStorage(API_BASE_URL_KEY);
   return stored ? stored.replace(/\/$/, "") : DEFAULT_API_BASE_URL;
 }
 
+export function getApiBaseUrl(): string {
+  return localServerUrl ?? getConfiguredApiBaseUrl();
+}
+
 export function setApiBaseUrl(url: string | null) {
+  if (url && url.trim().replace(/\/$/, "") !== getConfiguredApiBaseUrl()) localServerUrl = null; // a different server was chosen
   writeLocalStorage(API_BASE_URL_KEY, url ? url.trim().replace(/\/$/, "") : null);
 }
 

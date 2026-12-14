@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { getApiBaseUrl, setApiBaseUrl } from "@/lib/apiConfig";
+import { getApiBaseUrl, getConfiguredApiBaseUrl, setApiBaseUrl } from "@/lib/apiConfig";
 import { ApiError, api, rememberAdminForDesktop, setAdminToken } from "@/lib/api";
 import { activateThisComputer } from "@/lib/activateKiosk";
 import { openAdminFromKiosk } from "@/lib/adminEntry";
@@ -16,7 +16,7 @@ const inputClass = "k-input";
 
 export default function KioskPairing({ onPaired }: { onPaired: () => void }) {
   const [step, setStep] = useState<"login" | "key">("login");
-  const [apiBaseUrl, setApiBaseUrlInput] = useState(() => (getApiBaseUrl() === "/api" ? "" : getApiBaseUrl()));
+  const [apiBaseUrl, setApiBaseUrlInput] = useState(() => (getConfiguredApiBaseUrl() === "/api" ? "" : getConfiguredApiBaseUrl()));
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [kioskKey, setKioskKeyInput] = useState("");
@@ -51,7 +51,7 @@ export default function KioskPairing({ onPaired }: { onPaired: () => void }) {
     setError(null);
     if (!email.trim() || !password) return setError("Email dan password akun wajib diisi.");
     setBusy(true);
-    const previousApiBaseUrl = getApiBaseUrl();
+    const previousApiBaseUrl = getConfiguredApiBaseUrl();
     try {
       if (apiBaseUrl.trim()) setApiBaseUrl(apiBaseUrl.trim());
       const ok = await fetch(`${getApiBaseUrl()}/health`).then((r) => r.ok).catch(() => false);

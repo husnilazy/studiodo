@@ -4,7 +4,7 @@ import App from "./App";
 import "./index.css";
 import "./lib/fontPairings";
 import { api, hydrateAdminSession } from "./lib/api";
-import { initDeviceIdentity, isKioskPaired } from "./lib/apiConfig";
+import { initDeviceIdentity, isKioskPaired, startLocalServerDetection } from "./lib/apiConfig";
 import { installKioskPreview, IS_KIOSK_PREVIEW } from "./lib/previewMode";
 import { installTabletMode } from "./lib/tabletMode";
 
@@ -80,7 +80,7 @@ if (window.studiodo?.logRenderer) {
 
 // The hardware device id and the per-device secret come from the Electron main process; the first API request must not
 // leave before they are known (it would go out with the wrong id and be rejected).
-void Promise.all([initDeviceIdentity(), hydrateAdminSession()]).finally(() => {
+void Promise.all([initDeviceIdentity(), hydrateAdminSession(), startLocalServerDetection()]).finally(() => {
   ReactDOM.createRoot(document.getElementById("root")!).render(
     <React.StrictMode>
       <App />
