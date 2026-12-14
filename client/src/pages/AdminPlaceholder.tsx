@@ -273,9 +273,6 @@ export default function AdminPlaceholder() {
             <Link href="/admin/ui-builder/idle" className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-3.5 py-2 text-sm font-semibold text-white shadow-md shadow-accent/25 transition hover:brightness-110">
               <Icon name="layers" className="h-4 w-4" /> UI Builder
             </Link>
-            <Link href="/admin/screen-builder/idle" className="inline-flex items-center gap-1.5 rounded-xl border border-fg/10 px-3.5 py-2 text-sm font-medium text-fg/70 transition hover:border-accent hover:text-fg">
-              <Icon name="layers" className="h-4 w-4" /> Atur posisi elemen
-            </Link>
             <button type="button" onClick={confirmReset} className="rounded-xl border border-fg/10 px-3.5 py-2 text-sm font-medium text-fg/60 transition hover:border-red-400/50 hover:text-red-500">Reset ke bawaan</button>
           </div>
         </div>

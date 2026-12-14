@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "wouter";
 import { api } from "@/lib/api";
-import { useBoothConfig } from "@/lib/boothConfigStore";
+import { useBoothConfig } from "@/lib/boothConfigStore";
+
 import Select from "@/components/Select";
 import {
   STEP_DEFS,
@@ -158,7 +159,7 @@ export default function KioskFlowSettings() {
           <p className="text-sm font-semibold">Halaman Awal (Idle)</p>
           <p className="text-xs text-fg/40">Layar pertama yang dilihat customer, sebelum menyentuh layar.</p>
         </div>
-        <Link href="/admin/screen-builder/idle" className="shrink-0 rounded-lg border border-fg/15 px-3 py-1.5 text-xs text-fg/60 hover:border-accent hover:text-fg">
+        <Link href="/admin/ui-builder/idle" className="shrink-0 rounded-lg border border-fg/15 px-3 py-1.5 text-xs text-fg/60 hover:border-accent hover:text-fg">
           Desain
         </Link>
       </div>
@@ -212,7 +213,7 @@ export default function KioskFlowSettings() {
                 <p className="truncate text-xs text-fg/40">{def.hint}</p>
               </div>
               {DESIGNABLE_SCREENS.has(key) ? (
-                <Link href={`/admin/screen-builder/${key}`} className="shrink-0 rounded-lg border border-fg/15 px-3 py-1.5 text-xs text-fg/60 hover:border-accent hover:text-fg">
+                <Link href={`/admin/ui-builder/${key}`} className="shrink-0 rounded-lg border border-fg/15 px-3 py-1.5 text-xs text-fg/60 hover:border-accent hover:text-fg">
                   Desain
                 </Link>
               ) : (
