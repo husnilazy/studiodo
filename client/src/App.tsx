@@ -1,6 +1,7 @@
 import { Route, Switch, Router, useLocation } from "wouter";
 import { useHashLocation } from "wouter/use-hash-location";
 import KioskShell from "@/components/KioskShell";
+import { isDashboardPath } from "@/lib/dashboardRoute";
 import Idle from "@/pages/Idle";
 import Tutorial from "@/pages/Tutorial";
 import PilihPaket from "@/pages/PilihPaket";
@@ -117,7 +118,7 @@ function AnimatedRoutes() {
   // A leftover `filter: blur(0px)` makes this wrapper the containing block of every position:fixed element inside it, so dashboard
   // modals, drawers and the Ctrl+K palette would centre and clip inside the page area instead of the window. The dashboards
   // therefore animate opacity/position only; the customer-facing kiosk screens keep the soft blur.
-  const dashboard = location.startsWith("/admin") || location === "/kasir" || location.startsWith("/superadmin");
+  const dashboard = isDashboardPath(location);
   return (
     // Enter animation in CSS only. An exit-then-enter wrapper (AnimatePresence mode "wait") stalled on quick navigation and left
     // the new page fully transparent: a blank screen until the next click. See lib/pageTransitions.test.ts.

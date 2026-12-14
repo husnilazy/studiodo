@@ -11,6 +11,8 @@ import { useAutoInstallUpdate } from "@/lib/autoInstallUpdate";
 import UpdateNotice from "@/components/UpdateNotice";
 import { IS_KIOSK_PREVIEW } from "@/lib/previewMode";
 import ScreenBackgroundLayer from "@/components/ScreenBackgroundLayer";
+import { useHashLocation } from "wouter/use-hash-location";
+import { isDashboardPath } from "@/lib/dashboardRoute";
 
 export default function KioskShell({ children }: { children: React.ReactNode }) {
   const config = useBoothConfig((s) => s.config);
@@ -19,6 +21,9 @@ export default function KioskShell({ children }: { children: React.ReactNode }) 
   const syncInProgress = useOfflineStore((s) => s.syncInProgress);
   const queueProblem = useOfflineStore((s) => s.queueFailed || s.storageLow);
   const [showStatus, setShowStatus] = useState(false);
+  // The admin and cashier pages live inside this shell too: they get none of the booth's background or decoration.
+  const [location] = useHashLocation();
+  const dashboard = isDashboardPath(location);
 
   // Crew shortcut: five quick taps on the bottom-left corner open the admin (see lib/adminEntry.ts).
   useHiddenAdminEntry();
@@ -63,13 +68,13 @@ export default function KioskShell({ children }: { children: React.ReactNode }) 
       style={{
         backgroundColor: "var(--kiosk-background)",
         color: "var(--kiosk-text)",
-        backgroundImage: config.backgroundGradientEnabled
+        backgroundImage: !dashboard && config.backgroundGradientEnabled
           ? "linear-gradient(135deg, var(--kiosk-gradient-start), var(--kiosk-gradient-end))"
           : "none",
       }}
     >
       <ScreenBackgroundLayer />
-      <div className="kinetic-noise" />
+      {!dashboard && <div className="kinetic-noise" />}
 
       {/* Network status pill (top-right) */}
       <AnimatePresence>

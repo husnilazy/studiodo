@@ -67,6 +67,14 @@ function applyAdminPalette(mode: AdminThemeMode) {
   delete root.dataset.buttonStyle;
   delete root.dataset.buttonSize;
   root.style.removeProperty("--ui-scale");
+  // The same goes for the whole kiosk style (confetti dots, sticker cards, chunky buttons), its density and motion settings,
+  // and the tenant's own theme CSS. applyThemeToDocument puts all of them back when the admin closes.
+  delete root.dataset.kioskStyle;
+  delete root.dataset.kioskDensity;
+  delete root.dataset.animations;
+  root.removeAttribute("data-brand-theme");
+  const brandCss = document.getElementById("studiodo-brand-theme");
+  if (brandCss) brandCss.textContent = "";
 }
 
 /**
