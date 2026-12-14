@@ -4,6 +4,8 @@ import type { PosOrderItem } from "../db/schema.js";
 
 /** Templates in this category are made for one customer: hidden from the kiosk picker, sold at the cashier, delivered by voucher. */
 export const CUSTOM_FRAME_CATEGORY = "__custom";
+/** Catalog key of the tenant's "tambah print" add-on (package extra prints use "${packageId}:${printId}"). */
+export const EXTRA_PRINT_KEY = "tambah-print";
 
 export type CartLine = { type: PosOrderItem["type"]; refId?: string | null; name?: string; qty?: number; unitPrice?: number };
 export type Catalog = {
@@ -27,6 +29,13 @@ export function priceCart(lines: CartLine[], catalog: Catalog): PosOrderItem[] {
     const qty = Math.floor(Number(line.qty ?? 1));
     if (line.type === "frame" && qty !== 1) throw new PosError("Satu frame custom per transaksi");
     if (!Number.isFinite(qty) || qty < 1 || qty > 99) throw new PosError("Jumlah item harus antara 1 dan 99");
+    // "Invoice cepat": cash taken at the counter for the booth, any amount; the whole line becomes the value of the booth code.
+    if (line.type === "credit") {
+      const unitPrice = money(Number(line.unitPrice));
+      if (qty !== 1) throw new PosError("Invoice cash hanya satu per baris");
+      if (!Number.isFinite(unitPrice) || unitPrice <= 0 || unitPrice > 100_000_000) throw new PosError("Nominal invoice cash tidak valid");
+      return { type: "credit", refId: null, name: "Invoice cash (bayar di booth)", qty: 1, unitPrice };
+    }
     if (line.type === "custom") {
       const unitPrice = money(Number(line.unitPrice));
       const name = String(line.name ?? "").trim().slice(0, 80);
@@ -46,7 +55,7 @@ export const subtotalOf = (items: PosOrderItem[]) => items.reduce((sum, i) => su
 
 /** Amount the booth will charge for this cart: what a cash voucher must cover (packages and extra prints are paid at the kiosk). */
 export const kioskPortionOf = (items: PosOrderItem[], discount = 0) => {
-  const portion = items.filter((i) => i.type === "package" || i.type === "print").reduce((sum, i) => sum + i.unitPrice * i.qty, 0);
+  const portion = items.filter((i) => i.type === "package" || i.type === "print" || i.type === "credit").reduce((sum, i) => sum + i.unitPrice * i.qty, 0);
   // The discount is applied to the booth part first (that is the part a voucher pays), never below zero.
   return Math.max(0, portion - Math.min(discount, portion));
 };

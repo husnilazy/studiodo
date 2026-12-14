@@ -3,14 +3,23 @@ import { validateUuidParam } from "../middleware/validateUuidParam.js";
 import { and, asc, desc, eq, gte, lte } from "drizzle-orm";
 import { sql } from "drizzle-orm";
 import { db } from "../db/client.js";
-import { vouchers, voucherRedemptions } from "../db/schema.js";
+import { vouchers, voucherRedemptions, admins, kioskKeys } from "../db/schema.js";
+import { wibDay } from "../lib/pos.js";
+import { boothsOfVouchers, type BoothScope, parseBoothScope, saveVoucherBooths } from "../lib/voucherBooths.js";
+import { recordPayment } from "../lib/moneyBook.js";
 import { tenantSettings } from "../db/schema.js";
 import crypto from "node:crypto";
 import { requireAdminAuth } from "../middleware/adminAuth.js";
-import { requireKioskAuth } from "../middleware/kioskAuth.js";
 
 export const vouchersRouter = Router();
+const UUID = /^[0-9a-f-]{36}$/i;
 vouchersRouter.param("id", validateUuidParam("Voucher tidak ditemukan"));
+
+const adminEmail = async (adminId: string | undefined) => {
+  if (!adminId) return null;
+  const [row] = await db.select({ email: admins.email }).from(admins).where(eq(admins.id, adminId));
+  return row?.email ?? null;
+};
 
 // Shared by the single-create and bulk-create endpoints — same validation
 // either way, just applied to N generated codes instead of one given code.
@@ -35,33 +44,40 @@ function validateVoucherPayload(body: Record<string, unknown>):
   };
 }
 
-vouchersRouter.post("/cash", requireKioskAuth, async (req, res) => {
+// Admin only: a cash code starts a free session, so a booth key on its own must never be able to mint one.
+vouchersRouter.post("/cash", requireAdminAuth, async (req, res) => {
   const tenantId = req.tenantId!;
   const amount = Math.round(Number(req.body.amount) || 0);
   const customerName = String(req.body.customerName ?? "").trim().slice(0, 100) || null;
   const [config] = await db.select({ enabled: tenantSettings.cashPaymentEnabled }).from(tenantSettings).where(eq(tenantSettings.tenantId, tenantId));
   if (!config?.enabled) return res.status(403).json({ error: "Pembayaran cash belum diaktifkan" });
   if (amount <= 0) return res.status(400).json({ error: "Nominal cash harus lebih dari nol" });
+  const scope = await parseBoothScope(tenantId, req.body ?? {});
+  if ("error" in scope) return res.status(400).json({ error: scope.error });
   const suffix = crypto.randomUUID().replaceAll("-", "").slice(0, 8).toUpperCase();
   const code = `CASH-${suffix}`;
-  const invoiceNumber = `CASH-${new Date().toISOString().slice(0, 10).replaceAll("-", "")}-${suffix}`;
-  const [row] = await db.insert(vouchers).values({
-    tenantId,
-    code,
-    voucherType: "cash",
-    discountType: "free",
-    discountValue: "0",
-    cashAmount: String(amount.toFixed(2)),
-    invoiceNumber,
-    customerName,
-    maxUses: 1,
-    active: true,
-  }).returning();
-  res.status(201).json(row);
+  const invoiceNumber = `CASH-${wibDay(new Date()).replaceAll("-", "")}-${suffix}`;
+  const createdBy = await adminEmail(req.adminId);
+  const row = await db.transaction(async (tx) => {
+    const [voucher] = await tx.insert(vouchers).values({
+      tenantId, code, voucherType: "cash", discountType: "free", discountValue: "0", cashAmount: String(amount.toFixed(2)),
+      invoiceNumber, customerName, maxUses: 1, active: true, boothScope: scope.boothScope, createdBy,
+    }).returning();
+    await saveVoucherBooths(tx, voucher.id, scope);
+    // The cash is in hand now, so it is booked now — redeeming the code later adds nothing.
+    await recordPayment(tx, {
+      tenantId, ref: `invoice:${voucher.id}`, source: "cash_invoice", method: "cash", amount: amount.toFixed(2), voucherId: voucher.id,
+      kioskKeyId: scope.boothIds.length === 1 ? scope.boothIds[0] : null, cashierName: createdBy, gatewayRef: invoiceNumber,
+    });
+    return voucher;
+  });
+  res.status(201).json({ ...row, boothIds: scope.boothIds });
 });
 
 vouchersRouter.get("/", requireAdminAuth, async (req, res) => {
-  res.json(await db.select().from(vouchers).where(eq(vouchers.tenantId, req.tenantId!)).orderBy(asc(vouchers.createdAt)));
+  const rows = await db.select().from(vouchers).where(eq(vouchers.tenantId, req.tenantId!)).orderBy(asc(vouchers.createdAt));
+  const booths = await boothsOfVouchers(rows.filter((v) => v.boothScope !== "all").map((v) => v.id));
+  res.json(rows.map((v) => ({ ...v, boothIds: booths.get(v.id) ?? [] })));
 });
 
 // GET /api/vouchers/report?voucherId=&from=&to=&limit=&offset= — usage
@@ -77,6 +93,7 @@ vouchersRouter.get("/report", requireAdminAuth, async (req, res) => {
   const offset = Math.max(0, Number(req.query.offset) || 0);
   const conditions = [eq(voucherRedemptions.tenantId, tenantId)];
   if (req.query.voucherId) conditions.push(eq(voucherRedemptions.voucherId, String(req.query.voucherId)));
+  if (req.query.kioskKeyId && UUID.test(String(req.query.kioskKeyId))) conditions.push(eq(voucherRedemptions.kioskKeyId, String(req.query.kioskKeyId)));
   if (req.query.from) conditions.push(gte(voucherRedemptions.redeemedAt, new Date(String(req.query.from))));
   if (req.query.to) conditions.push(lte(voucherRedemptions.redeemedAt, new Date(String(req.query.to))));
   const whereClause = and(...conditions);
@@ -97,8 +114,11 @@ vouchersRouter.get("/report", requireAdminAuth, async (req, res) => {
       discountAmount: voucherRedemptions.discountAmount,
       finalAmount: voucherRedemptions.finalAmount,
       redeemedAt: voucherRedemptions.redeemedAt,
+      kioskKeyId: voucherRedemptions.kioskKeyId,
+      boothLabel: kioskKeys.label,
     }).from(voucherRedemptions)
       .innerJoin(vouchers, eq(voucherRedemptions.voucherId, vouchers.id))
+      .leftJoin(kioskKeys, eq(voucherRedemptions.kioskKeyId, kioskKeys.id))
       .where(whereClause)
       .orderBy(desc(voucherRedemptions.redeemedAt))
       .limit(limit).offset(offset),
@@ -124,13 +144,16 @@ vouchersRouter.post("/", requireAdminAuth, async (req, res) => {
   if (!normalizedCode) return res.status(400).json({ error: "Kode, tipe diskon, dan nilai diskon tidak valid" });
   const validated = validateVoucherPayload(req.body);
   if ("error" in validated) return res.status(400).json({ error: validated.error });
+  const scope = await parseBoothScope(tenantId, req.body ?? {});
+  if ("error" in scope) return res.status(400).json({ error: scope.error });
+  const createdBy = await adminEmail(req.adminId);
   try {
-    const [row] = await db.insert(vouchers).values({
-      tenantId,
-      code: normalizedCode,
-      ...validated,
-    }).returning();
-    res.status(201).json(row);
+    const row = await db.transaction(async (tx) => {
+      const [voucher] = await tx.insert(vouchers).values({ tenantId, code: normalizedCode, ...validated, boothScope: scope.boothScope, createdBy }).returning();
+      await saveVoucherBooths(tx, voucher.id, scope);
+      return voucher;
+    });
+    res.status(201).json({ ...row, boothIds: scope.boothIds });
   } catch (error) {
     console.error("Gagal membuat voucher", error);
     res.status(400).json({ error: "Kode voucher sudah digunakan atau data tidak valid" });
@@ -153,16 +176,20 @@ vouchersRouter.post("/bulk", requireAdminAuth, async (req, res) => {
   if ("error" in validated) return res.status(400).json({ error: validated.error });
   const prefix = String(req.body.codePrefix ?? "PROMO").trim().toUpperCase().replace(/[^A-Z0-9]/g, "") || "PROMO";
 
+  const scope = await parseBoothScope(tenantId, req.body ?? {});
+  if ("error" in scope) return res.status(400).json({ error: scope.error });
+  const createdBy = await adminEmail(req.adminId);
+
   const created: (typeof vouchers.$inferSelect)[] = [];
   for (let i = 0; i < count; i++) {
     for (let attempt = 0; attempt < 5; attempt++) {
       const suffix = crypto.randomUUID().replaceAll("-", "").slice(0, 6).toUpperCase();
       try {
-        const [row] = await db.insert(vouchers).values({
-          tenantId,
-          code: `${prefix}-${suffix}`,
-          ...validated,
-        }).returning();
+        const row = await db.transaction(async (tx) => {
+          const [voucher] = await tx.insert(vouchers).values({ tenantId, code: `${prefix}-${suffix}`, ...validated, boothScope: scope.boothScope, createdBy }).returning();
+          await saveVoucherBooths(tx, voucher.id, scope);
+          return voucher;
+        });
         created.push(row);
         break;
       } catch (error) {
@@ -183,6 +210,13 @@ vouchersRouter.patch("/:id", requireAdminAuth, async (req, res) => {
   if (patch.discountValue != null && (!Number.isFinite(Number(patch.discountValue)) || Number(patch.discountValue) < 0)) return res.status(400).json({ error: "Nilai diskon tidak valid" });
   if (patch.active !== undefined) patch.active = Boolean(patch.active);
   if (patch.maxUses != null && patch.maxUses !== "") patch.maxUses = Math.max(0, Math.floor(Number(patch.maxUses)) || 0);
+  let scope: BoothScope | null = null;
+  if (req.body?.boothScope !== undefined) {
+    const parsed = await parseBoothScope(req.tenantId!, req.body);
+    if ("error" in parsed) return res.status(400).json({ error: parsed.error });
+    scope = parsed;
+    patch.boothScope = parsed.boothScope;
+  }
   if (Object.keys(patch).length === 0) return res.status(400).json({ error: "Tidak ada perubahan yang dikirim" });
   if (patch.code) patch.code = String(patch.code).trim().toUpperCase();
   if (patch.discountValue != null) patch.discountValue = String(Number(patch.discountValue));
@@ -190,9 +224,13 @@ vouchersRouter.patch("/:id", requireAdminAuth, async (req, res) => {
   if (patch.startsAt !== undefined) patch.startsAt = patch.startsAt ? new Date(patch.startsAt) : null;
   if (patch.expiresAt !== undefined) patch.expiresAt = patch.expiresAt ? new Date(patch.expiresAt) : null;
   try {
-    const [row] = await db.update(vouchers).set(patch).where(and(eq(vouchers.id, String(req.params.id)), eq(vouchers.tenantId, req.tenantId!))).returning();
+    const row = await db.transaction(async (tx) => {
+      const [updated] = await tx.update(vouchers).set(patch).where(and(eq(vouchers.id, String(req.params.id)), eq(vouchers.tenantId, req.tenantId!))).returning();
+      if (updated && scope) await saveVoucherBooths(tx, updated.id, scope);
+      return updated;
+    });
     if (!row) return res.status(404).json({ error: "Voucher tidak ditemukan" });
-    res.json(row);
+    res.json({ ...row, boothIds: (await boothsOfVouchers([row.id])).get(row.id) ?? [] });
   } catch (error) {
     console.error("Gagal mengubah voucher", error);
     res.status(400).json({ error: "Data voucher tidak valid" });

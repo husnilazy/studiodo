@@ -205,6 +205,7 @@ export default function AdminAuthGate({ children, scopeTheme = true }: { childre
             Masuk tanpa password — kirim tautan ke email
           </button>
         )}
+        <a href="#/kasir" className="mt-4 block rounded-xl border border-fg/15 px-4 py-2.5 text-center text-sm font-semibold text-fg/70 hover:border-accent hover:text-fg">Masuk sebagai kasir / crew</a>
         {window.studiodo && <a href="#/" className="mt-4 block text-center text-xs font-semibold text-fg/45 hover:text-fg">← Kembali ke kiosk</a>}
       </form>
       <AdminKeyboard />

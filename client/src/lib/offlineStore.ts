@@ -6,6 +6,8 @@ import { useKioskSession } from "./sessionStore";
 const PACKAGE_CACHE_KEY = "studiodo-offline-packages";
 const PUBLIC_BASE_KEY = "studiodo-public-base-url";
 const PING_INTERVAL_MS = 15_000; // re-check every 15s
+const PING_TIMEOUT_MS = 8_000; // a tunnel that has to reconnect can take several seconds to answer
+const PING_RETRY_MS = 2_000;
 
 // ─── IndexedDB-backed offline queue ─────────────────────────────────────────
 // Sessions/photos/strips created while offline are queued here as real Blobs
@@ -384,7 +386,7 @@ async function pingServer(): Promise<boolean> {
     // dev, or the paired tenant's remote URL once a kiosk is set up) — this
     // must not be hardcoded to a relative path now that the API isn't
     // necessarily same-origin.
-    const res = await fetch(`${getApiBaseUrl()}/health`, { method: "HEAD", cache: "no-store", signal: AbortSignal.timeout(4000) });
+    const res = await fetch(`${getApiBaseUrl()}/health`, { method: "HEAD", cache: "no-store", signal: AbortSignal.timeout(PING_TIMEOUT_MS) });
     return res.ok || res.status === 405; // 405 = method not allowed but server reachable
   } catch {
     return false;
@@ -401,7 +403,11 @@ export function startNetworkMonitor() {
       return;
     }
     // For "online" event or periodic check, do a real HTTP ping to confirm
-    const reachable = await pingServer();
+    let reachable = await pingServer();
+    if (!reachable && useOfflineStore.getState().isOnline) {
+      await new Promise((resolve) => setTimeout(resolve, PING_RETRY_MS));
+      reachable = await pingServer();
+    }
     useOfflineStore.getState().setOnline(reachable);
     if (reachable) void syncOfflineData();
   };

@@ -450,7 +450,7 @@ export default function Pembayaran() {
                 onChange={(event) => { setError(null); setVoucherCode(event.target.value.toUpperCase()); }}
                 onFocus={() => setShowKeyboard(true)}
                 onKeyDown={(event) => { if (event.key === "Enter") redeemVoucher(); }}
-                placeholder="Contoh: CASH-AB12CD34"
+                placeholder="Contoh: CASH-AB12CD34 atau AB12CD34"
                 aria-label="Kode voucher"
                 disabled={redeemingVoucher}
                 className="k-input min-w-0 flex-1 !py-4 text-lg font-semibold tracking-[0.14em] disabled:opacity-60"

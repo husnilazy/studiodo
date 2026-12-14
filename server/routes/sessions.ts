@@ -480,13 +480,13 @@ sessionsRouter.get("/admin/overview", requireAdminAuth, async (req, res) => {
   }).from(sessions).where(eq(sessions.tenantId, tenantId)),
 
     db.select({
-    date: sql<string>`to_char(${sessions.createdAt}, 'YYYY-MM-DD')`,
+    date: sql<string>`to_char(${sessions.createdAt} + interval '7 hours', 'YYYY-MM-DD')`,
     visits: sql<number>`count(*)::int`,
     revenue: sql<number>`coalesce(sum(${sessions.totalAmount}) filter (where ${sessions.paymentStatus} = 'success'), 0)`,
   }).from(sessions)
     .where(and(eq(sessions.tenantId, tenantId), gte(sessions.createdAt, since)))
-    .groupBy(sql`to_char(${sessions.createdAt}, 'YYYY-MM-DD')`)
-    .orderBy(sql`to_char(${sessions.createdAt}, 'YYYY-MM-DD')`),
+    .groupBy(sql`to_char(${sessions.createdAt} + interval '7 hours', 'YYYY-MM-DD')`)
+    .orderBy(sql`to_char(${sessions.createdAt} + interval '7 hours', 'YYYY-MM-DD')`),
 
     db.select({
     id: sessions.id,

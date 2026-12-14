@@ -250,6 +250,19 @@ export async function request<T>(path: string, options?: RequestInit): Promise<T
   return requestUncached<T>(path, options);
 }
 
+const GATEWAY_ERRORS = new Set([502, 503, 504, 530]);
+
+async function retryOnce(send: () => Promise<Response>, signal: AbortSignal): Promise<Response> {
+  try {
+    const res = await send();
+    if (!GATEWAY_ERRORS.has(res.status)) return res;
+  } catch (error) {
+    if (signal.aborted) throw error;
+  }
+  await new Promise((resolve) => setTimeout(resolve, 800));
+  return send();
+}
+
 async function requestUncached<T>(path: string, options?: RequestInit): Promise<T | undefined> {
   if (adminToken && typeof options?.body === "string" && options.body.length >= OFFLOAD_MIN_CHARS && OFFLOAD_PATHS.test(path)) {
     options = { ...options, body: await offloadDataUris(path, options.body) };
@@ -259,7 +272,7 @@ async function requestUncached<T>(path: string, options?: RequestInit): Promise<
   const timeoutController = new AbortController();
   const timeoutId = setTimeout(() => timeoutController.abort(), DEFAULT_TIMEOUT_MS);
   try {
-    res = await tracked(() => fetch(`${getApiBaseUrl()}${path}`, {
+    const send = () => fetch(`${getApiBaseUrl()}${path}`, {
       ...options,
       // Express sends an ETag on JSON responses but no Cache-Control, which left
       // the browser free to reuse a stale cached GET (confirmed live: after
@@ -274,7 +287,9 @@ async function requestUncached<T>(path: string, options?: RequestInit): Promise<
         ...kioskAuthHeaders(),
         ...(options?.headers ?? {}),
       },
-    }));
+    });
+    const isRead = (options?.method ?? "GET").toUpperCase() === "GET";
+    res = await tracked(() => (isRead ? retryOnce(send, timeoutController.signal) : send()));
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") {
       throw new ApiError(0, "Server tidak merespon. Periksa koneksi internet atau coba lagi.");

@@ -1,18 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { useBoothConfig } from "@/lib/boothConfigStore";
+import { readReceiptPrinter, saveReceiptPrinter } from "@/lib/receiptPrinter";
 import { buildReceipt, drawReceipt, type ReceiptOrder, type ReceiptShop } from "@/lib/voucherReceipt";
-
-// Which printer gets the slips, remembered on this computer. A booth often has a separate small printer for receipts; empty
-// means the same printer as the photos (what the cash-voucher invoice has always used).
-const SAVED_PRINTER = "studiodo-receipt-printer";
-
-const readSaved = () => { try { return localStorage.getItem(SAVED_PRINTER) ?? ""; } catch { return ""; } };
 
 /** Preview of the customer's slip with a print button, shown with the voucher code. */
 export default function PrintVoucherReceipt({ order, shop }: { order: ReceiptOrder; shop: Omit<ReceiptShop, "brandName"> }) {
   const { config } = useBoothConfig();
   const [printers, setPrinters] = useState<{ name: string; displayName: string }[]>([]);
-  const [printer, setPrinter] = useState(readSaved);
+  const [printer, setPrinter] = useState(readReceiptPrinter);
   const [state, setState] = useState<"idle" | "sending" | "sent">("idle");
   const [error, setError] = useState<string | null>(null);
   const desktop = Boolean(window.studiodo?.printImage);
@@ -38,7 +33,7 @@ export default function PrintVoucherReceipt({ order, shop }: { order: ReceiptOrd
   const choose = (name: string) => {
     setPrinter(name);
     setState("idle");
-    try { localStorage.setItem(SAVED_PRINTER, name); } catch { /* remembered next time only */ }
+    saveReceiptPrinter(name);
   };
 
   const print = async () => {

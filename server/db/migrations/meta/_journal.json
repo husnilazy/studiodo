@@ -407,6 +407,13 @@
       "when": 1794455540066,
       "tag": "0057_events_per_booth",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1795887209127,
+      "tag": "0058_finance_book_voucher_booths_crew",
+      "breakpoints": true
     }
   ]
 }

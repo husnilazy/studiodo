@@ -36,6 +36,25 @@ export function verifyAdminToken(token: string): AdminTokenPayload {
   return { adminId: decoded.adminId, tenantId: decoded.tenantId, ...(typeof decoded.pv === "string" ? { pv: decoded.pv } : {}), ...(decoded.ro === true ? { ro: true } : {}), ...(typeof decoded.imp === "string" ? { imp: decoded.imp } : {}) };
 }
 
+export interface CrewTokenPayload {
+  crewId: string;
+  /** Named differently from AdminTokenPayload.tenantId on purpose: verifyAdminToken can never accept a crew token. */
+  crewTenantId: string;
+  pv: string;
+}
+
+export function signCrewToken(payload: CrewTokenPayload): string {
+  return jwt.sign({ type: "crew", crewId: payload.crewId, crewTenantId: payload.crewTenantId, pv: payload.pv }, getSecret(), { expiresIn: TOKEN_TTL });
+}
+
+export function verifyCrewToken(token: string): CrewTokenPayload {
+  const decoded = jwt.verify(token, getSecret());
+  if (typeof decoded !== "object" || !decoded || decoded.type !== "crew" || typeof decoded.crewId !== "string" || typeof decoded.crewTenantId !== "string" || typeof decoded.pv !== "string") {
+    throw new Error("Token tidak valid");
+  }
+  return { crewId: decoded.crewId, crewTenantId: decoded.crewTenantId, pv: decoded.pv };
+}
+
 export interface SuperadminTokenPayload {
   superadminId: string;
   pv?: string;

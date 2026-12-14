@@ -104,7 +104,8 @@ configRouter.get("/plan-features", requireAnyAuth, async (req, res) => {
 configRouter.get("/public", async (req, res) => {
   const baseUrl = String(process.env.PUBLIC_BASE_URL ?? "http://localhost:4000").replace(/\/$/, "");
   const sessionId = String(req.query.sessionId ?? "");
-  if (!sessionId) return res.json({ baseUrl });
+  // The Admin's UI preview sends a made-up id ("preview-session"): the same answer as no session, not a database error.
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sessionId)) return res.json({ baseUrl });
 
   const [session] = await db.select({ tenantId: sessions.tenantId, eventId: sessions.eventId }).from(sessions).where(eq(sessions.id, sessionId));
   if (!session) return res.json({ baseUrl });

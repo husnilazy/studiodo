@@ -471,6 +471,10 @@ export const vouchers = pgTable("vouchers", {
   customerName: text("customer_name"),
   // Custom-frame voucher: redeeming it puts the session straight into this (customer-specific) template.
   frameId: uuid("frame_id"),
+  // Where the code may be used: 'all' booths of the tenant, or only the ones listed in voucher_booths. An explicit column (not
+  // "no rows = everywhere") so that deleting the last listed booth leaves the code valid NOWHERE instead of everywhere.
+  boothScope: text("booth_scope").notNull().default("all"), // 'all' | 'selected'
+  createdBy: text("created_by"), // who made it (admin email or crew name), for the audit trail
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, (table) => [
   index("vouchers_tenant_id_idx").on(table.tenantId),
@@ -489,6 +493,7 @@ export const voucherRedemptions = pgTable("voucher_redemptions", {
   voucherId: uuid("voucher_id").notNull().references(() => vouchers.id, { onDelete: "cascade" }),
   sessionId: uuid("session_id").references(() => sessions.id, { onDelete: "set null" }),
   redemptionPurpose: text("redemption_purpose").notNull().default("session"), // 'session' | 'additional_print'
+  kioskKeyId: uuid("kiosk_key_id"), // booth that redeemed it (no FK: history keeps the id after a booth is removed)
   originalAmount: numeric("original_amount", { precision: 12, scale: 2 }).notNull(),
   discountAmount: numeric("discount_amount", { precision: 12, scale: 2 }).notNull(),
   finalAmount: numeric("final_amount", { precision: 12, scale: 2 }).notNull(),
@@ -496,6 +501,60 @@ export const voucherRedemptions = pgTable("voucher_redemptions", {
 }, (table) => [
   index("voucher_redemptions_tenant_id_idx").on(table.tenantId),
   index("voucher_redemptions_voucher_id_idx").on(table.voucherId),
+]);
+
+// The booths a 'selected' voucher may be used on.
+export const voucherBooths = pgTable("voucher_booths", {
+  voucherId: uuid("voucher_id").notNull().references(() => vouchers.id, { onDelete: "cascade" }),
+  kioskKeyId: uuid("kiosk_key_id").notNull().references(() => kioskKeys.id, { onDelete: "cascade" }),
+}, (table) => [primaryKey({ columns: [table.voucherId, table.kioskKeyId] }), index("voucher_booths_key_idx").on(table.kioskKeyId)]);
+
+// Cashier accounts. Deliberately a SEPARATE table (and token type) from `admins`: every admin route rejects a crew token by
+// construction, so crew can only reach what the cashier routes explicitly allow. Each account works on exactly one booth; if that
+// booth is removed the account can no longer sell until the owner assigns another.
+export const crewMembers = pgTable("crew_members", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  tenantId: uuid("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  login: text("login").notNull().unique(), // email or username, lower case, unique across the platform
+  passwordHash: text("password_hash").notNull(),
+  kioskKeyId: uuid("kiosk_key_id").references(() => kioskKeys.id, { onDelete: "set null" }),
+  active: boolean("active").notNull().default(true),
+  lastLoginAt: timestamp("last_login_at"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (table) => [index("crew_members_tenant_idx").on(table.tenantId)]);
+
+// The money book: one immutable row per movement of money, written when it happens. The daily income screens read ONLY this, so a
+// session that was paid twice, partly by voucher, or had extra prints paid another way is still counted exactly once per payment.
+// A cash code redeemed at the booth is NOT a row (the money was already recorded when the cashier received it).
+export const paymentRecords = pgTable("payment_records", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  tenantId: uuid("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+  ref: text("ref").notNull(), // idempotency key, unique per tenant (a webhook delivered twice cannot add money twice)
+  source: text("source").notNull(), // 'session' | 'additional_print' | 'pos_order' | 'cash_invoice' | 'refund'
+  method: text("method").notNull(), // 'qris' | 'cash' | 'transfer' | 'other' | 'unknown'
+  provider: text("provider"), // 'doku' | 'xendit' for money a payment gateway confirmed; null = taken by hand
+  amount: numeric("amount", { precision: 14, scale: 2 }).notNull(), // negative for a refund
+  paidAt: timestamp("paid_at").notNull().defaultNow(),
+  // No foreign keys on purpose: deleting a session, order, voucher or booth must never erase or alter bookkeeping history.
+  sessionId: uuid("session_id"),
+  posOrderId: uuid("pos_order_id"),
+  voucherId: uuid("voucher_id"),
+  kioskKeyId: uuid("kiosk_key_id"),
+  shiftId: uuid("shift_id"),
+  crewId: uuid("crew_id"),
+  cashierName: text("cashier_name"),
+  // What to search for in the gateway dashboard.
+  gatewayRef: text("gateway_ref"), // our invoice / order number sent to the gateway
+  gatewayTxnId: text("gateway_txn_id"), // the gateway's own reference for the transaction
+  gatewayDetails: jsonb("gateway_details").$type<Record<string, string>>().notNull().default({}),
+  confirmedVia: text("confirmed_via").notNull().default("cashier"), // 'webhook' | 'status_check' | 'cashier' | 'backfill'
+  flag: text("flag"), // null | 'duplicate' (money for an already paid charge) | 'underpaid' | 'sandbox' (test money, never counted)
+  estimated: boolean("estimated").notNull().default(false), // rebuilt from older data: time/method may be approximate
+}, (table) => [
+  uniqueIndex("payment_records_tenant_ref_idx").on(table.tenantId, table.ref),
+  index("payment_records_tenant_paid_idx").on(table.tenantId, table.paidAt),
+  index("payment_records_session_idx").on(table.sessionId),
 ]);
 
 // Photo/kiosk sessions
@@ -997,7 +1056,7 @@ export const creatorTemplates = pgTable("creator_templates", {
 // runs shifts with cash counting, hands out queue numbers and refunds with a supervisor PIN. Selling a package or print
 // also mints a one-use "cash" voucher the customer types at the kiosk, so the existing payment flow marks that session paid.
 // ---------------------------------------------------------------------------------------------------------------------
-export type PosOrderItem = { type: "package" | "print" | "product" | "custom" | "frame"; refId?: string | null; name: string; qty: number; unitPrice: number };
+export type PosOrderItem = { type: "package" | "print" | "product" | "custom" | "frame" | "credit"; refId?: string | null; name: string; qty: number; unitPrice: number };
 
 export const posSettings = pgTable("pos_settings", {
   tenantId: uuid("tenant_id").primaryKey().references(() => tenants.id, { onDelete: "cascade" }),
@@ -1023,6 +1082,9 @@ export const posShifts = pgTable("pos_shifts", {
   id: uuid("id").primaryKey().defaultRandom(),
   tenantId: uuid("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
   cashierName: text("cashier_name").notNull(),
+  // One cash drawer per booth: null = the shared "kasir pusat" drawer (what the web portal uses). No FK, so history keeps the id.
+  kioskKeyId: uuid("kiosk_key_id"),
+  crewId: uuid("crew_id"),
   openingCash: numeric("opening_cash", { precision: 12, scale: 2 }).notNull().default("0"),
   openedAt: timestamp("opened_at").notNull().defaultNow(),
   closedAt: timestamp("closed_at"),
@@ -1049,6 +1111,9 @@ export const posOrders = pgTable("pos_orders", {
   customerWhatsapp: text("customer_whatsapp"),
   kioskVoucherCode: text("kiosk_voucher_code"), // the code the customer enters at the booth, when the cart has a package/print
   queueTicketId: uuid("queue_ticket_id"),
+  kioskKeyId: uuid("kiosk_key_id"), // booth whose drawer took the sale (null = kasir pusat)
+  crewId: uuid("crew_id"),
+  cashierName: text("cashier_name"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, (table) => [
   index("pos_orders_tenant_idx").on(table.tenantId, table.createdAt),
