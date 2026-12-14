@@ -7,6 +7,7 @@ import { useKioskSession, FILTER_CSS, FILTER_LABELS, type CameraFilter } from "@
 import { isEventActive, useBoothConfig } from "@/lib/boothConfigStore";
 import { openWebcam, snapshotVideo, applyCameraPreset, captureFromTether, focusTetherCamera, checkTetherBridge, startTetherLiveView, stopTetherLiveView } from "@/lib/camera";
 import { loadImage, renderTemplate } from "@/lib/output";
+import { buildStillMedia, STILL_FRAME_MS } from "@/lib/stillMedia";
 import { getNextRoute } from "@/lib/kioskFlow";
 import { useTemplateLibrary } from "@/lib/templateStore";
 import { addPendingPhoto, isBrowserOnline, isOfflineSessionId } from "@/lib/offlineStore";
@@ -1059,7 +1060,8 @@ export default function SesiFoto() {
   // photos get, but every window in it is moving instead of one.
   const combineSlotClips = async () => {
     if (!selectedPackage?.hasVideo && !selectedPackage?.hasGif) return;
-    if (!sessionId || !template?.slots?.length) return;
+    if (!sessionId) return;
+    const frameSlots = template?.slots ?? [];
     // Runs in the background: the customer carries on to the edit/result screens while this finishes, so every write back to
     // the session store checks the session is still the one that started the work (a new customer may have begun since).
     const pipelineSession = sessionId;
@@ -1074,6 +1076,7 @@ export default function SesiFoto() {
       const rawSession = await stopSessionRecording();
       let sessionVideoBlob: Blob | null = null;
       let sessionGifBlob: Blob | null = null;
+      let composeProblem = rawSession && rawSession.size > 0 ? "" : frameSlots.length ? "rekaman live view kosong" : "sesi tanpa frame";
       if (rawSession && rawSession.size > 0) {
         setSavingStage("Menyusun video ke dalam frame…");
         await yieldToUi();
@@ -1086,13 +1089,15 @@ export default function SesiFoto() {
             sessionGifBlob = await encodeGifAsync(composed.gifFrames, composed.gifDelayMs ?? GIF_FRAME_DELAY_MS).catch((error) => { console.error("Gagal membuat GIF sesi", error); return null; });
           }
         } catch (error) {
+          composeProblem = `gagal menyusun: ${error instanceof Error ? error.message : String(error)}`;
           console.error("Gagal menyusun video sesi", error);
         }
       }
       await yieldToUi();
       setSavingStage("Menyiapkan frame…");
-      const style = await prepareClipFrameStyle({ template, accentColor: config.accentColor, stripLayout: config.stripLayout, stripTemplate: config.stripTemplate });
-      if (!style.frameImage && !sessionGifBlob && !sessionVideoBlob) return;
+      const style = template && frameSlots.length
+        ? await prepareClipFrameStyle({ template, accentColor: config.accentColor, stripLayout: config.stripLayout, stripTemplate: config.stripTemplate }).catch(() => null)
+        : null;
       // templatePhotoMap already answers "which captured photo goes in
       // template slot i" for the still-photo render — the same mapping is
       // exactly what a slot's clip should follow too.
@@ -1105,10 +1110,10 @@ export default function SesiFoto() {
       // own try/catch, so enabling both actually produces both, and one
       // failing doesn't take the other down with it.
       let gifBlob: Blob | null = sessionGifBlob;
-      if (selectedPackage.hasGif && !gifBlob && style.frameImage) {
+      if (selectedPackage.hasGif && !gifBlob && style?.frameImage) {
         try {
           const { width, height } = pickClipCanvasSize(1, 1, style, GIF_MAX_WIDTH);
-          const slotFrames = template.slots.map((_, i) => slotGifFramesRef.current[sourceSlotFor(i)] ?? null);
+          const slotFrames = frameSlots.map((_, i) => slotGifFramesRef.current[sourceSlotFor(i)] ?? null);
           const maxLen = Math.max(0, ...slotFrames.map((frames) => frames?.length ?? 0));
           // Only a COMPLETE collage is worth uploading: a partial one (some slots without footage) would replace a good GIF on the server.
           if (maxLen > 0 && slotFrames.every((frames) => frames && frames.length > 0)) {
@@ -1121,7 +1126,7 @@ export default function SesiFoto() {
             for (let t = 0; t < maxLen; t++) {
               ctx.fillStyle = "#ffffff";
               ctx.fillRect(0, 0, width, height);
-              template.slots.forEach((slot, i) => {
+              frameSlots.forEach((slot, i) => {
                 const frames = slotFrames[i];
                 if (!frames || frames.length === 0) return;
                 const frame = frames[t % frames.length];
@@ -1148,7 +1153,7 @@ export default function SesiFoto() {
 
       let videoBlob: Blob | null = sessionVideoBlob && sessionVideoBlob.size > 0 ? sessionVideoBlob : null;
       // No whole-session recording (e.g. recorder unsupported): fall back to the framed collage of the per-shot clips.
-      if (!videoBlob && selectedPackage.hasVideo && typeof MediaRecorder !== "undefined" && style.frameImage) {
+      if (!videoBlob && selectedPackage.hasVideo && typeof MediaRecorder !== "undefined" && style?.frameImage) {
         try {
           const { width, height } = pickClipCanvasSize(1, 1, style, 720);
           setSavingStage("Membuat video…");
@@ -1157,7 +1162,7 @@ export default function SesiFoto() {
           canvas.height = height;
           const ctx = canvas.getContext("2d")!;
           if (typeof canvas.captureStream === "function") {
-            const videos = await Promise.all(template.slots.map(async (_, i) => {
+            const videos = await Promise.all(frameSlots.map(async (_, i) => {
               const clipBlob = slotVideoBlobsRef.current[sourceSlotFor(i)];
               if (!clipBlob) return null;
               const video = document.createElement("video");
@@ -1177,7 +1182,7 @@ export default function SesiFoto() {
               const drawTick = () => {
                 ctx.fillStyle = "#ffffff";
                 ctx.fillRect(0, 0, width, height);
-                template.slots.forEach((slot, i) => {
+                frameSlots.forEach((slot, i) => {
                   const video = videos[i];
                   if (!video) return;
                   const dx = slot.x * width, dy = slot.y * height, dw = slot.w * width, dh = slot.h * height;
@@ -1213,6 +1218,26 @@ export default function SesiFoto() {
           }
         } catch (error) {
           console.error("Gagal membuat video gabungan", error);
+        }
+      }
+
+      // Still nothing for a format the package sells: build it from the photos, so the customer never gets "gagal".
+      const needGif = Boolean(selectedPackage.hasGif) && !gifBlob;
+      const needVideo = Boolean(selectedPackage.hasVideo) && !videoBlob;
+      if (needGif || needVideo) {
+        // console.error reaches the server's kiosk error log, so the reason is visible without the booth's console.
+        console.error(`GIF/video sesi dibuat dari foto (cadangan): ${composeProblem || "rekaman tidak menghasilkan berkas"}; frame=${frameSlots.length} shot=${shotTimesRef.current.filter((t) => typeof t === "number").length}`);
+        setSavingStage("Membuat GIF dari foto…");
+        try {
+          const state = useKioskSession.getState();
+          const stills = await buildStillMedia({
+            photos: state.photoUrls, template: frameSlots.length ? template : undefined, filter: state.filter, filterCss: FILTER_CSS[state.filter] ?? "none", mirror: state.mirrorLiveView,
+            wantGif: needGif, videoMime: needVideo && typeof MediaRecorder !== "undefined" ? pickVideoMime() : null, videoBitrate: SESSION_VIDEO_BITRATE,
+          });
+          if (needGif && stills.gifFrames.length > 0) gifBlob = await encodeGifAsync(stills.gifFrames, STILL_FRAME_MS);
+          if (needVideo && stills.video) videoBlob = stills.video;
+        } catch (error) {
+          console.error("Gagal membuat GIF/video dari foto", error);
         }
       }
 
