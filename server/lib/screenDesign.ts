@@ -577,6 +577,25 @@ function sanitizeBlocks(value: unknown, screen: DesignScreen, orientation: Desig
   return out;
 }
 
+/**
+ * v0.1.46 narrowed the live view of "panel" layouts to make room for the frame preview, and a server that did not know the
+ * block dropped it, leaving a small live view beside a hole. Such a layout (narrow full-height live view, photo list at the
+ * panel position, no frame preview) gets the panel template's live view, frame preview and on-picture buttons back.
+ */
+function healNarrowedPanel(blocks: ScreenBlock[]): ScreenBlock[] {
+  const live = blocks.find((b) => b.type === "live");
+  const photos = blocks.find((b) => b.type === "photos");
+  if (!live || !photos || blocks.some((b) => b.type === "framepreview")) return blocks;
+  if (live.w > 60.5 || live.y !== 9 || live.h !== 89 || photos.x !== 79.5) return blocks;
+  const template = blocksOf("capture", "panel", "landscape");
+  const fixed = new Set<BlockType>(["live", "zoom", "mirror", "filter"]);
+  const healed = blocks.map((b) => {
+    const t = fixed.has(b.type) ? template.find((x) => x.type === b.type) : undefined;
+    return t ? { ...b, x: t.x, y: t.y, w: t.w, h: t.h } : b;
+  });
+  return [...healed, template.find((b) => b.type === "framepreview")!];
+}
+
 /** null = no free layout: the screen keeps the layout of the kiosk style. */
 export function sanitizeScreenDesign(screen: DesignScreen, value: unknown): ScreenDesign | null {
   if (!isObj(value) || !Array.isArray(value.landscape) || !Array.isArray(value.portrait)) return null;
@@ -584,7 +603,7 @@ export function sanitizeScreenDesign(screen: DesignScreen, value: unknown): Scre
     enabled: value.enabled === true,
     showSteps: value.showSteps !== false,
     ...(screen === "idle" ? { tapAnywhere: value.tapAnywhere !== false, coverDim: Math.round(num(value.coverDim, 0, 80) ?? 30) } : {}),
-    landscape: sanitizeBlocks(value.landscape, screen, "landscape"),
+    landscape: screen === "capture" ? healNarrowedPanel(sanitizeBlocks(value.landscape, screen, "landscape")) : sanitizeBlocks(value.landscape, screen, "landscape"),
     portrait: sanitizeBlocks(value.portrait, screen, "portrait"),
   };
 }

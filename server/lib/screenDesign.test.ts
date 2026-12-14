@@ -73,9 +73,19 @@ describe("sanitizeCaptureDesign", () => {
       expect(design.portrait.some((b) => b.type === "framepreview")).toBe(true);
     });
 
+    it("heals the panel layout that v0.1.46 narrowed", () => {
+      const base = templateDesign("capture", "panel");
+      const broken = { ...base, landscape: base.landscape.filter((b) => b.type !== "framepreview").map((b) => (b.type === "live" ? { ...b, x: 1, w: 42 } : b)) };
+      const healed = sanitizeCaptureDesign(broken)!;
+      expect(healed.landscape.find((b) => b.type === "live")).toMatchObject({ x: 18.5, w: 60 });
+      expect(healed.landscape.some((b) => b.type === "framepreview")).toBe(true);
+      // Without a frame in the session the live view takes the whole left side.
+      expect(withoutFramePreview(healed.landscape).find((b) => b.type === "live")).toMatchObject({ x: 1, w: 77.5 });
+    });
+
     it("never changes a layout that was saved without it", () => {
       const base = templateDesign("capture", "panel");
-      const old = { ...base, landscape: base.landscape.filter((b) => b.type !== "framepreview") };
+      const old = { ...base, landscape: base.landscape.filter((b) => b.type !== "framepreview").map((b) => (b.type === "live" ? { ...b, x: 1, w: 77 } : b)) };
       const once = sanitizeCaptureDesign(old)!;
       expect(once.landscape).toHaveLength(old.landscape.length);
       expect(sanitizeCaptureDesign(once)).toEqual(once);
