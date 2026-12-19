@@ -63,7 +63,9 @@ export default {
       keyframes: {
         flash: {
           "0%": { opacity: "0" },
-          "10%": { opacity: "1" },
+          // Peak 0.3, not 1: a full white flash makes the panel jump to maximum brightness/current at the very instant the camera
+          // fires, which on a marginally powered touch monitor can brown it out for the length of the shot.
+          "10%": { opacity: "0.3" },
           "100%": { opacity: "0" },
         },
         gradientShift: {
