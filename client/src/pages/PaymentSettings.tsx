@@ -6,6 +6,7 @@ import { inputClass, sectionClass } from "@/lib/adminUi";
 import PaperPicker from "@/components/PaperPicker";
 import { paperItemsSummary, type PaperItem } from "@/lib/printLayout";
 import { pushToast } from "@/lib/toastStore";
+import { isPaymentSoundOn, playPaymentChime, setPaymentSound } from "@/lib/notifySound";
 
 function Field({ label, children, className = "" }: { label: string; children: React.ReactNode; className?: string }) {
   return (
@@ -21,6 +22,7 @@ function Field({ label, children, className = "" }: { label: string; children: R
 // dirender di bawah Finance ("Database / CRM" tetap terpisah, itu soal kontak
 // customer, bukan uang).
 export default function PaymentSettings({ view = "all" }: { view?: "all" | "packages" | "event" | "gateway" }) {
+  const [paymentSound, setPaymentSoundState] = useState(isPaymentSoundOn);
   const showEvent = view === "all" || view === "event";
   const showPackages = view === "all" || view === "packages";
   const showGateway = view === "all" || view === "gateway";
@@ -488,6 +490,21 @@ export default function PaymentSettings({ view = "all" }: { view?: "all" | "pack
             </div>
           ))}
           {packages.length === 0 && <p className="text-sm text-fg/40">Belum ada paket. Tambahkan paket pertama di atas.</p>}
+        </div>
+      </section>
+      )}
+
+      {showGateway && (
+      <section className={sectionClass}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-display text-xl font-semibold">Bunyi uang masuk</h2>
+            <p className="mt-1 text-sm text-[var(--kiosk-muted)]">Kiosk berbunyi "ting-ting" begitu pembayaran QRIS pelanggan berhasil masuk, jadi kru tahu tanpa melihat layar. Hanya berbunyi di PC ini.</p>
+          </div>
+          <div className="flex items-center gap-3">
+            <button type="button" onClick={() => playPaymentChime(true)} className="rounded-xl border border-fg/15 px-3 py-2 text-sm font-semibold hover:bg-fg/5">Tes bunyi</button>
+            <label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={paymentSound} onChange={(e) => { setPaymentSound(e.target.checked); setPaymentSoundState(e.target.checked); }} /> Aktif</label>
+          </div>
         </div>
       </section>
       )}

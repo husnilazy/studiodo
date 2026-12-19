@@ -177,6 +177,10 @@ export default function SesiFoto() {
   const [angle2Ready, setAngle2Ready] = useState(false);
   const angle2ReadyRef = useRef(false);
   angle2ReadyRef.current = angle2Ready;
+  // Which camera the big live view shows. Only meaningful with a second camera; the customer can flip it from the switch at the top.
+  const [viewAngle, setViewAngle] = useState<"main" | "angle2">("main");
+  const [angle2LiveUrl, setAngle2LiveUrl] = useState<string | null>(null);
+  const viewingAngle2 = viewAngle === "angle2" && Boolean(angle2) && multiMode !== "off" && angle2Ready;
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -446,6 +450,27 @@ export default function SesiFoto() {
       setAngle2Ready(false);
     };
   }, [isEditMode, selectedPackage, sessionId, angle2?.id, angle2?.kind, angle2?.deviceId, angle2?.bridgeUrl, multiMode, cameraMode, config.tetherBridgeUrl]);
+
+  // Fall back to the main camera when the second one goes away; in "alternate" mode the view follows the camera that takes this photo.
+  useEffect(() => {
+    if (!angle2 || multiMode === "off" || !angle2Ready) { setViewAngle("main"); return; }
+    if (multiMode === "alternate") setViewAngle(currentSlot % 2 === 1 ? "angle2" : "main");
+  }, [angle2, multiMode, angle2Ready, currentSlot]);
+
+  // A tethered second camera has no always-on feed: its live view is only started while it is the one on screen.
+  useEffect(() => {
+    if (!viewingAngle2 || !angle2 || angle2.kind !== "tether") { setAngle2LiveUrl(null); return; }
+    const bridgeUrl = (angle2.bridgeUrl ?? "").replace(/\/$/, "");
+    const controller = new AbortController();
+    (async () => {
+      await startTetherLiveView(bridgeUrl);
+      while (!controller.signal.aborted) {
+        setAngle2LiveUrl(`${bridgeUrl}/liveview.jpg?ts=${Date.now()}`);
+        await new Promise((resolve) => window.setTimeout(resolve, 160));
+      }
+    })();
+    return () => { controller.abort(); setAngle2LiveUrl(null); stopTetherLiveView(bridgeUrl); };
+  }, [viewingAngle2, angle2?.kind, angle2?.bridgeUrl]);
 
   // Tether mode: don't just assume the Canon bridge/camera is reachable —
   // actually check, and keep checking, so a customer never pays and steps up
@@ -1444,19 +1469,39 @@ export default function SesiFoto() {
         />
       )}
       {angle2 && multiMode !== "off" && (
-        <div className="pointer-events-none absolute bottom-3 left-3 z-30 w-28 overflow-hidden rounded-xl border border-white/30 bg-black/60 shadow-lg">
-          {angle2.kind === "webcam" && (
+        <>
+          {/* The second camera's picture: full size while it is the one on screen; otherwise parked invisibly so "Sudut 2" photos can still be read from it. */}
+          {angle2.kind === "webcam" ? (
             <video
               ref={(el) => { video2Ref.current = el; if (el && stream2Ref.current && el.srcObject !== stream2Ref.current) el.srcObject = stream2Ref.current; }}
               autoPlay playsInline muted
-              className="aspect-video w-full object-cover"
-              style={{ transform: mirrorLiveView ? "scaleX(-1)" : undefined }}
+              className={viewingAngle2 ? "pointer-events-none absolute inset-0 z-[5] h-full w-full object-cover" : "pointer-events-none absolute left-0 top-0 h-px w-px opacity-0"}
+              style={{ transform: viewingAngle2 ? liveTransform : undefined, filter: viewingAngle2 ? FILTER_CSS[filter] : undefined }}
             />
-          )}
-          <p className="truncate px-2 py-1 text-[0.6rem] font-semibold text-white/85">
-            {angle2Ready ? (multiMode === "alternate" ? `${angle2Label}${currentSlot % 2 === 1 ? " · foto ini" : ""}` : angle2Label) : `${angle2Label} · tidak siap`}
-          </p>
-        </div>
+          ) : viewingAngle2 && angle2LiveUrl ? (
+            <img src={angle2LiveUrl} alt={`Live view ${angle2Label}`} className={`pointer-events-none absolute inset-0 z-[5] h-full w-full bg-black ${fit === "cover" ? "object-cover" : "object-contain"}`} style={{ transform: liveTransform }} />
+          ) : null}
+          <div className="pointer-events-auto absolute left-3 top-3 z-30 flex items-center gap-1 rounded-full border border-white/25 bg-black/55 p-1 text-white shadow-lg backdrop-blur-md tablet:left-4 tablet:top-4">
+            {([["main", mainCameraLabel, true], ["angle2", angle2Label, angle2Ready]] as const).map(([key, label, ready]) => {
+              const active = key === "main" ? !viewingAngle2 : viewingAngle2;
+              const shoots = multiMode === "alternate" ? (currentSlot % 2 === 1) === (key === "angle2") && (key === "main" || angle2Ready) : multiMode === "dual" && ready;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  disabled={!ready}
+                  onClick={() => setViewAngle(key)}
+                  aria-pressed={active}
+                  className={`flex items-center gap-2 rounded-full px-3.5 py-2 text-xs font-bold transition tablet:px-5 tablet:py-3 tablet:text-base ${active ? "bg-white text-neutral-900" : "text-white/80 hover:bg-white/15"} ${ready ? "" : "opacity-40"}`}
+                >
+                  <svg viewBox="0 0 24 24" className="h-4 w-4 tablet:h-5 tablet:w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M23 7l-7 5 7 5V7z" /><rect x="1" y="5" width="15" height="14" rx="2" /></svg>
+                  <span className="max-w-[9rem] truncate">{label}{!ready ? " · tidak siap" : ""}</span>
+                  {shoots && <span className={`rounded-full px-2 py-0.5 text-[0.6rem] font-bold uppercase tracking-wide tablet:text-xs ${active ? "bg-neutral-900 text-white" : "bg-white/25 text-white"}`}>foto ini</span>}
+                </button>
+              );
+            })}
+          </div>
+        </>
       )}
       {flash && <div className="pointer-events-none absolute inset-0 z-40 animate-flash bg-white" />}
       <CountdownOverlay value={countdown} total={config.countdownSeconds} styleId={styleId} />

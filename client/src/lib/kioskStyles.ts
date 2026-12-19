@@ -5,7 +5,7 @@ import type { BoothConfig } from "./boothConfigStore";
 //  - screen LAYOUTS: the idle screen and the package picker are composed differently per style.
 // The tenant can still override the two layouts independently ("auto" = follow the style) and tune colors/fonts as before.
 
-export type KioskStyleId = "default" | "minimal" | "immersive" | "playful" | "fun" | "fullcam";
+export type KioskStyleId = "default" | "minimal" | "immersive" | "playful" | "fun" | "fullcam" | "clean" | "film" | "cloud";
 export type IdleLayoutId = "auto" | "center" | "left" | "fullbleed" | "split";
 export type PackageLayoutId = "auto" | "grid" | "list" | "carousel";
 /** "panels" = camera with side panels; "fullscreen" = live view fills the screen and every control floats transparently on top. */
@@ -81,6 +81,33 @@ export const KIOSK_STYLES: Record<KioskStyleId, KioskStyleDef> = {
     packages: "grid",
     capture: "fullscreen",
     palette: { themeMode: "dark", accentColor: "#FFFFFF", backgroundColor: "#050506", surfaceColor: "#14151A", textColor: "#FFFFFF", mutedTextColor: "#B4B8C4", backgroundGradientStart: "#050506", backgroundGradientEnd: "#0E0F14", backgroundGradientEnabled: false, fontPairing: "classic", buttonStyle: "pill" },
+  },
+  clean: {
+    label: "Bersih",
+    tagline: "Putih lega, kartu besar, tombol hitam",
+    description: "Gaya photobooth studio modern: latar putih lega, kartu bundar dengan garis rambut, satu warna aksen, tombol kapsul hitam, huruf tebal rapat. Tenang dan mudah dipakai siapa saja.",
+    idle: "center",
+    packages: "grid",
+    capture: "panels",
+    palette: { themeMode: "light", accentColor: "#18181B", backgroundColor: "#FAFAF9", surfaceColor: "#FFFFFF", textColor: "#18181B", mutedTextColor: "#71717A", backgroundGradientStart: "#FFFFFF", backgroundGradientEnd: "#F4F4F2", backgroundGradientEnabled: true, fontPairing: "classic", buttonStyle: "pill" },
+  },
+  film: {
+    label: "Film Analog",
+    tagline: "Kertas krem, strip film, tinta cokelat",
+    description: "Nuansa photo strip analog yang sedang tren: kertas krem hangat, huruf serif, kartu seperti tiket bergaris putus-putus, tombol bertumpu bayangan tebal, dan butiran film halus di atas layar.",
+    idle: "split",
+    packages: "grid",
+    capture: "panels",
+    palette: { themeMode: "light", accentColor: "#D9482B", backgroundColor: "#F3EBDD", surfaceColor: "#FBF6EC", textColor: "#2A211A", mutedTextColor: "#7A6A5A", backgroundGradientStart: "#F6EFE2", backgroundGradientEnd: "#EADFCB", backgroundGradientEnabled: true, fontPairing: "warm-serif", buttonStyle: "rounded" },
+  },
+  cloud: {
+    label: "Langit Pastel",
+    tagline: "Biru langit lembut, kaca putih susu",
+    description: "Biru pastel berawan seperti studio selfie Korea: panel kaca putih susu, bayangan biru lembut, tombol utama mengilap. Segar, cerah, dan enak difoto.",
+    idle: "center",
+    packages: "carousel",
+    capture: "panels",
+    palette: { themeMode: "light", accentColor: "#3B6EF5", backgroundColor: "#EAF3FF", surfaceColor: "#FFFFFF", textColor: "#10203F", mutedTextColor: "#5D6F94", backgroundGradientStart: "#F3F8FF", backgroundGradientEnd: "#C9DDFF", backgroundGradientEnabled: true, fontPairing: "rounded-modern", buttonStyle: "pill" },
   },
 };
 

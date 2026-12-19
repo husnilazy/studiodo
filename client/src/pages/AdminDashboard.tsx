@@ -20,6 +20,7 @@ import ReadinessCard from "@/components/ReadinessCard";
 import GalleryProfile from "./GalleryProfile";
 import KioskKeys from "./KioskKeys";
 import KioskFlowSettings from "./KioskFlowSettings";
+import AdvanceKiosk from "./AdvanceKiosk";
 import PaymentSettings from "./PaymentSettings";
 import VoucherManagement from "./VoucherManagement";
 import DailyIncomePanel from "@/components/finance/DailyIncomePanel";
@@ -43,10 +44,11 @@ import AppTour from "@/components/AppTour";
 import { TOUR_STEPS, pendingTour, type TourStep } from "@/lib/tourSteps";
 import type { StudiodoUpdaterStatus } from "@/types/electron";
 
-type Section = "monitor" | "control" | "gallery" | "kiosk" | "flow" | "events" | "cashier" | "finance" | "crm" | "traffic" | "media";
+type Section = "monitor" | "control" | "advance" | "gallery" | "kiosk" | "flow" | "events" | "cashier" | "finance" | "crm" | "traffic" | "media";
 const sections: { id: Section; label: string; icon: string; group: string; hint: string }[] = [
   { id: "monitor", label: "Monitor Booth", icon: "dashboard", group: "Operasional", hint: "Semua booth dalam satu layar: siapa yang sedang sesi, menunggu bayar, atau offline." },
   { id: "control", label: "Kustomisasi Kiosk", icon: "sliders", group: "Tampilan", hint: "Logo, warna, tombol, dan teks kiosk — lihat hasilnya langsung di pratinjau kiosk asli." },
+  { id: "advance", label: "Advance", icon: "layers", group: "Tampilan", hint: "Rancang ulang tiap layar kiosk sampai ke tombolnya: posisi, ukuran, warna, tulisan, dan elemen tambahan." },
   { id: "gallery", label: "Profil Gallery", icon: "sparkles", group: "Tampilan", hint: "Profil dan tampilan galeri publik hasil foto." },
   { id: "kiosk", label: "Kiosk", icon: "monitor", group: "Operasional", hint: "Kunci kiosk, kamera, dan printer di PC booth." },
   { id: "flow", label: "Flow Kiosk", icon: "shuffle", group: "Operasional", hint: "Urutan layar yang dilalui pelanggan." },
@@ -643,7 +645,14 @@ function AppVersionFooter() {
 }
 
 export default function AdminDashboard() {
-  const [section, setSection] = useState<Section>("monitor");
+  // Remembered for this window, so coming back from the full-screen designer (which lives on its own page) lands on the same menu.
+  const [section, setSectionState] = useState<Section>(() => {
+    try {
+      const saved = sessionStorage.getItem("studiodo-admin-section") as Section | null;
+      return saved && sections.some((item) => item.id === saved) ? saved : "monitor";
+    } catch { return "monitor"; }
+  });
+  const setSection = (next: Section) => { setSectionState(next); try { sessionStorage.setItem("studiodo-admin-section", next); } catch { /* not remembered */ } };
   const [kioskSubtab, setKioskSubtab] = useState<KioskSubtab>("keys");
   const [financeSubtab, setFinanceSubtab] = useState<FinanceSubtab>("income");
   // "Show me the transactions behind this day": carries the date range from the income screen to the history.
@@ -821,7 +830,7 @@ export default function AdminDashboard() {
 
   const currentSection = sections.find((item) => item.id === section)!;
   // Database-style sections fill the screen and scroll inside their own panel instead of making the whole page long.
-  const fitSection = section === "media" || section === "crm" || section === "finance" || section === "cashier" || section === "kiosk" || section === "control" || section === "traffic";
+  const fitSection = section === "media" || section === "crm" || section === "finance" || section === "cashier" || section === "kiosk" || section === "control" || section === "advance" || section === "traffic";
   const navButton = (item: (typeof sections)[number]) => (
     <button
       key={item.id}
@@ -922,7 +931,8 @@ export default function AdminDashboard() {
               <LiveMonitorPanel />
             </>
           )}
-          {section === "control" && <AdminPlaceholder />}
+          {section === "control" && <AdminPlaceholder onOpenAdvance={() => setSection("advance")} />}
+          {section === "advance" && <AdvanceKiosk onGoto={(target) => setSection(target)} />}
           {section === "gallery" && <GalleryProfile />}
           {section === "kiosk" && (
             <div className="flex h-full min-h-0 flex-col gap-3">

@@ -743,3 +743,97 @@ html[data-admin-theme="dark"] .brand-logo-white { display: block; }
 /* Result screen: a thin line sweeping over the QR (purely decorative) */
 .k-scan-line { top: 1rem; animation: k-scan 2.6s ease-in-out infinite; }
 @keyframes k-scan { 0%, 100% { transform: translateY(0); opacity: 0; } 12%, 88% { opacity: 1; } 50% { transform: translateY(clamp(140px, 23vh, 210px)); } }
+
+
+/* ---- Bersih: putih lega, kartu bundar bergaris rambut, tombol kapsul hitam ---- */
+[data-kiosk-style="clean"] {
+  --kiosk-shadow-ambient: 0 18px 48px rgba(15, 23, 42, 0.07);
+  --kiosk-shadow-soft: 0 6px 20px rgba(15, 23, 42, 0.05);
+}
+[data-kiosk-style="clean"] .kinetic-card,
+[data-kiosk-style="clean"] .glass-panel {
+  background: var(--kiosk-surface);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--kiosk-shadow-ambient);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+[data-kiosk-style="clean"] .k-btn { background: #fff; border: 1px solid var(--hairline); box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06); -webkit-backdrop-filter: none; backdrop-filter: none; }
+[data-kiosk-style="clean"] .k-btn:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 10px 26px rgba(15, 23, 42, 0.1); }
+[data-kiosk-style="clean"] .k-btn-accent,
+[data-kiosk-style="clean"] .k-btn-primary { background: var(--accent); color: #fff; border-color: var(--accent); box-shadow: 0 12px 28px color-mix(in srgb, var(--accent) 26%, transparent); }
+[data-kiosk-style="clean"] .k-btn-ghost { background: transparent; border-color: transparent; box-shadow: none; }
+[data-kiosk-style="clean"] .kinetic-heading h1,
+[data-kiosk-style="clean"] .kinetic-title { font-weight: 600; letter-spacing: -0.04em; }
+[data-kiosk-style="clean"] .eyebrow { letter-spacing: 0.2em; }
+[data-kiosk-style="clean"] .k-drift { display: none; }
+
+/* ---- Film Analog: kertas krem, kartu seperti tiket, tombol bertumpu bayangan tebal, butiran film ---- */
+[data-kiosk-style="film"] {
+  --kiosk-shadow-ambient: 0 14px 30px rgba(42, 33, 26, 0.16);
+  --kiosk-shadow-soft: 0 6px 14px rgba(42, 33, 26, 0.1);
+}
+[data-kiosk-style="film"] .kinetic-card,
+[data-kiosk-style="film"] .glass-panel {
+  background: var(--kiosk-surface);
+  border: 2px solid var(--kiosk-text);
+  box-shadow: 0 3px 0 var(--kiosk-text), var(--kiosk-shadow-ambient);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+/* The stitched edge of a ticket, only on the big cards (not on chips and small pills). */
+[data-kiosk-style="film"] .kinetic-card { outline: 1.5px dashed color-mix(in srgb, var(--kiosk-text) 32%, transparent); outline-offset: -9px; }
+[data-kiosk-style="film"] .glass-panel[class*="rounded-full"] { box-shadow: 0 2px 0 var(--kiosk-text); }
+[data-kiosk-style="film"] .k-btn {
+  background: var(--kiosk-surface);
+  border: 2px solid var(--kiosk-text);
+  box-shadow: 0 4px 0 var(--kiosk-text);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+[data-kiosk-style="film"] .k-btn:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 5px 0 var(--kiosk-text); }
+[data-kiosk-style="film"] .k-btn:active:not(:disabled) { transform: translateY(3px); box-shadow: 0 1px 0 var(--kiosk-text); }
+[data-kiosk-style="film"] .k-btn-accent { background: var(--accent); color: #fff; }
+[data-kiosk-style="film"] .k-btn-primary { background: var(--kiosk-text); color: var(--kiosk-background); }
+[data-kiosk-style="film"] .k-btn-ghost { background: transparent; border-color: transparent; box-shadow: none; }
+[data-kiosk-style="film"] .kinetic-heading h1,
+[data-kiosk-style="film"] .kinetic-title { font-weight: 600; letter-spacing: -0.02em; }
+[data-kiosk-style="film"] .eyebrow { letter-spacing: 0.32em; text-transform: uppercase; }
+[data-kiosk-style="film"] .k-drift { display: none; }
+/* Film grain over the whole screen; never catches a tap. */
+[data-kiosk-style="film"]::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  pointer-events: none;
+  opacity: 0.09;
+  mix-blend-mode: multiply;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0.9 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+}
+
+/* ---- Langit Pastel: kaca putih susu, bayangan biru lembut, tombol utama mengilap ---- */
+[data-kiosk-style="cloud"] {
+  --kiosk-shadow-ambient: 0 22px 54px rgba(59, 110, 245, 0.16);
+  --kiosk-shadow-soft: 0 8px 22px rgba(59, 110, 245, 0.1);
+}
+[data-kiosk-style="cloud"] .kinetic-card,
+[data-kiosk-style="cloud"] .glass-panel {
+  background: color-mix(in srgb, #fff 74%, transparent);
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  box-shadow: var(--kiosk-shadow-ambient), inset 0 1px 0 #fff;
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: blur(18px) saturate(140%);
+}
+[data-kiosk-style="cloud"] .k-btn { background: rgba(255, 255, 255, 0.88); border: 1px solid rgba(255, 255, 255, 0.95); box-shadow: var(--kiosk-shadow-soft); }
+[data-kiosk-style="cloud"] .k-btn:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 14px 32px rgba(59, 110, 245, 0.2); }
+[data-kiosk-style="cloud"] .k-btn-accent,
+[data-kiosk-style="cloud"] .k-btn-primary {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 78%, #fff), var(--accent));
+  color: #fff;
+  border-color: color-mix(in srgb, var(--accent) 70%, #fff);
+  box-shadow: 0 14px 34px color-mix(in srgb, var(--accent) 38%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+[data-kiosk-style="cloud"] .k-btn-ghost { background: transparent; border-color: transparent; box-shadow: none; }
+[data-kiosk-style="cloud"] .kinetic-heading h1,
+[data-kiosk-style="cloud"] .kinetic-title { font-weight: 700; letter-spacing: -0.035em; }

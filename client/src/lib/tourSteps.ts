@@ -7,7 +7,7 @@
 //      Tenant baru melihat semuanya. Tombol "Tur aplikasi" di sidebar memutar ulang semuanya kapan saja.
 //   3. Mengubah teks langkah lama boleh; menghapus langkah juga aman.
 
-export type TourSection = "monitor" | "control" | "gallery" | "kiosk" | "flow" | "cashier" | "finance" | "crm" | "traffic" | "media";
+export type TourSection = "monitor" | "control" | "advance" | "gallery" | "kiosk" | "flow" | "cashier" | "finance" | "crm" | "traffic" | "media";
 
 export interface TourStep {
   /** Unik dan tetap selamanya. */
@@ -43,12 +43,15 @@ export const TOUR_STEPS: TourStep[] = [
   { id: "offline-mode", since: "0.1.40", section: "kiosk", kioskSubtab: "printer", title: "Internet putus? Sesi tetap jalan", body: "Foto disimpan di komputer booth lalu dikirim otomatis saat internet kembali. Pembayaran tunai saat offline butuh PIN petugas, jadi atur PIN di Kiosk → Akses operator. Sesi offline tampil sebagai “Offline (cek manual)” di Transaksi. Pengaturannya ada di Kiosk → Printer → Offline Mode." },
   { id: "phone", since: "0.1.40", section: "monitor", title: "Admin di HP", body: "Tombol “Luncurkan di HP” di menu samping membuat QR sekali pakai. Pindai dengan HP dan Admin langsung terbuka tanpa login, lalu HP itu tetap masuk selama 30 hari." },
   { id: "reprint-preview", since: "0.1.41", section: "media", title: "Pratinjau sebelum cetak ulang", body: "Tombol cetak di Database Foto & Video kini membuka pratinjau berkas yang akan dikirim ke printer. Cek kertas dan orientasinya, lalu pilih Print 1×, 2×, atau jumlah sendiri. Cetak ulang memakai setelan printer booth, sama seperti cetak saat sesi." },
-  { id: "ui-builder", since: "0.1.42", section: "control", title: "UI Builder & Tema bebas", body: "Tombol “UI Builder” di Kustomisasi Kiosk membuka perancang layar: atur sendiri letak tombol, teks, gambar, dan video di layar-layar kiosk. Tab “Tema bebas” mengatur warna, bentuk tombol, font, dan latar. Tanpa diubah, tampilan kiosk tetap seperti sebelumnya." },
+  { id: "ui-builder", since: "0.1.42", section: "control", title: "UI Builder & Tema bebas", body: "Perancang layar kini ada di menu “Advance”: atur sendiri letak tombol, teks, gambar, dan video di layar-layar kiosk. Tab “Tema bebas” mengatur warna, bentuk tombol, font, dan latar. Tanpa diubah, tampilan kiosk tetap seperti sebelumnya." },
   { id: "printer-connection", since: "0.1.42", section: "kiosk", kioskSubtab: "printer", title: "Cek sambungan printer & cetak sekali", body: "Pengaturan printer kini menunjukkan printer tersambung lewat kabel USB atau Wi-Fi / jaringan, beserta statusnya. Di layar hasil, satu sesi hanya dicetak sekali walau tombolnya ditekan berkali-kali. Perlu cetak lagi? Pakai Database Foto & Video." },
   { id: "custom-frames", since: "0.1.43", section: "monitor", title: "Frame Pelanggan", body: "Pelanggan ingin pakai desain sendiri? Unggah di menu “Frame Pelanggan”, lalu setelah dibayar tekan “Jual & buat voucher”. Sesi dengan kode itu langsung memakai frame mereka, dan frame itu tidak muncul untuk pelanggan lain." },
   { id: "voucher-slip", since: "0.1.44", section: "monitor", title: "Cetak struk voucher", body: "Setelah menjual di “Frame Pelanggan”, tekan “Cetak struk” untuk memberi pelanggan struk berisi rincian pembayaran dan kode vouchernya. Printer struk bisa dipilih terpisah dari printer foto, dan pilihannya diingat di komputer ini." },
   { id: "cashier", since: "0.1.51", section: "cashier", title: "Menu Kasir", body: "Terima uang cash di sini: jual paket atau buat invoice cash, lalu berikan kode booth ke pelanggan. Tiap booth punya laci kas dan shift sendiri. Buat akun crew di tab “Crew & PIN” supaya staf tidak memakai akun pemilik." },
   { id: "finance-income", since: "0.1.51", section: "finance", financeSubtab: "income", title: "Penghasilan harian", body: "Uang masuk per hari, per booth, dan per kasir, dengan QRIS dan cash dipisah. Di tab Transaksi, klik satu baris untuk melihat detail dan mencocokkannya dengan DOKU." },
+  { id: "advance", since: "0.1.55", section: "advance", title: "Menu Advance", body: "Perancang layar pindah ke menu “Advance”. Pilih salah satu dari sembilan layar kiosk, lalu atur tiap elemennya: posisi, ukuran, warna, tulisan tombol, atau tambah teks, gambar, dan video sendiri. Desain baru dipakai pelanggan setelah kamu menekan Terbitkan." },
+  { id: "payment-sound", since: "0.1.55", section: "finance", financeSubtab: "gateway", title: "Bunyi uang masuk", body: "Di Finance → Pembayaran ada pengaturan “Bunyi uang masuk”: kiosk berbunyi ting-ting saat QRIS pelanggan berhasil dibayar. Tekan “Tes bunyi” untuk mencoba volumenya." },
+  { id: "multicam-switch", since: "0.1.55", section: "kiosk", kioskSubtab: "camera", title: "Ganti kamera saat sesi foto", body: "Dengan kamera Sudut 2 aktif, pilihan kamera muncul di kiri atas layar sesi foto. Ketuk nama kamera untuk memindahkan live view ke kamera itu. Tanda “foto ini” menunjukkan kamera yang akan menjepret." },
 ];
 
 const seenKey = (tenantId: string) => `studiodo-tour-seen:${tenantId || "-"}`;

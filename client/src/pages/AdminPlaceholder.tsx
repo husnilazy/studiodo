@@ -198,6 +198,22 @@ function StyleThumb({ id }: { id: KioskStyleId }) {
           <span className="absolute bottom-2.5 left-1/2 h-6 w-6 -translate-x-1/2 rounded-full border-2 border-white/90 bg-white/30" />
         </>
       )}
+      {id === "clean" && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5"><div className="h-9 w-[58%] rounded-xl bg-white shadow-sm" style={{ border: "1px solid rgba(0,0,0,.08)" }} /><div className="mt-1 h-4 w-[34%] rounded-full" style={{ background: pal.accentColor }} /></div>
+      )}
+      {id === "film" && (
+        <>
+          <div className="absolute inset-y-2 left-3 w-6 rounded-sm" style={{ background: pal.textColor }}>{[0, 1, 2, 3].map((n) => <span key={n} className="absolute left-1/2 h-2 w-2 -translate-x-1/2 rounded-[2px]" style={{ top: 5 + n * 22, background: pal.backgroundColor }} />)}</div>
+          <div className="absolute inset-y-0 right-0 flex w-[62%] flex-col items-center justify-center gap-1.5"><div style={bar("64%", 8)} /><div className="mt-1.5 h-4 w-[54%]" style={{ ...btn, borderRadius: 6, border: `1.5px solid ${pal.textColor}`, boxShadow: `0 2px 0 ${pal.textColor}` }} /></div>
+        </>
+      )}
+      {id === "cloud" && (
+        <>
+          <span className="absolute -left-3 top-2 h-8 w-16 rounded-full bg-white/80 blur-[1px]" />
+          <span className="absolute -right-2 bottom-3 h-7 w-14 rounded-full bg-white/70 blur-[1px]" />
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5"><div className="h-9 w-[54%] rounded-2xl bg-white/80 shadow-md" /><div className="mt-1 h-4 w-[34%] rounded-full" style={{ background: `linear-gradient(180deg, ${pal.accentColor}bb, ${pal.accentColor})` }} /></div>
+        </>
+      )}
       {id === "playful" && (
         <>
           <div className="absolute inset-y-0 left-0 w-1/2" style={{ background: pal.accentColor }}>
@@ -239,7 +255,7 @@ const SCREEN_TEXTS: { key: keyof BoothConfig; label: string; fallback: string }[
   { key: "resultHeadline", label: "Hasil", fallback: "Hasil Foto" },
 ];
 
-export default function AdminPlaceholder() {
+export default function AdminPlaceholder({ onOpenAdvance }: { onOpenAdvance?: () => void } = {}) {
   const { config, update, reset } = useBoothConfig();
   const syncState = useConfigSync();
   const [tab, setTab] = useState<TabId>("style");
@@ -270,9 +286,15 @@ export default function AdminPlaceholder() {
             {isViewOnlyAdmin() ? "Mode lihat saja — perubahan tidak disimpan" : saving ? "Menyimpan…" : failed ? "Gagal menyimpan ke server — coba lagi" : "Semua perubahan tersimpan & langsung dipakai semua kiosk"}
           </span>
           <div className="flex flex-wrap items-center gap-2">
-            <Link href="/admin/ui-builder/idle" className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-3.5 py-2 text-sm font-semibold text-white shadow-md shadow-accent/25 transition hover:brightness-110">
-              <Icon name="layers" className="h-4 w-4" /> UI Builder
-            </Link>
+            {onOpenAdvance ? (
+              <button type="button" onClick={onOpenAdvance} className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-3.5 py-2 text-sm font-semibold text-white shadow-md shadow-accent/25 transition hover:brightness-110">
+                <Icon name="layers" className="h-4 w-4" /> Advance (rancang ulang)
+              </button>
+            ) : (
+              <Link href="/admin/ui-builder/idle" className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-3.5 py-2 text-sm font-semibold text-white shadow-md shadow-accent/25 transition hover:brightness-110">
+                <Icon name="layers" className="h-4 w-4" /> UI Builder
+              </Link>
+            )}
             <button type="button" onClick={confirmReset} className="rounded-xl border border-fg/10 px-3.5 py-2 text-sm font-medium text-fg/60 transition hover:border-red-400/50 hover:text-red-500">Reset ke bawaan</button>
           </div>
         </div>

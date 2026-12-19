@@ -5,6 +5,7 @@ import QRCode from "qrcode";
 import VirtualKeyboard from "@/components/VirtualKeyboard";
 import QrCodeScanner from "@/components/QrCodeScanner";
 import { api } from "@/lib/api";
+import { playPaymentChime } from "@/lib/notifySound";
 import { useKioskSession } from "@/lib/sessionStore";
 import { usePaidGuard } from "@/lib/usePaidGuard";
 import { useBoothConfig } from "@/lib/boothConfigStore";
@@ -227,6 +228,7 @@ export default function Pembayaran() {
           const status = (await api.getPaymentStatus(sessionId))?.status;
           pollFailureCountRef.current = 0;
           if (status === "success") {
+            playPaymentChime();
             if (pollRef.current) clearInterval(pollRef.current);
             if (qrisTimerRef.current) clearInterval(qrisTimerRef.current);
             if (idleReturnRef.current) clearTimeout(idleReturnRef.current);
