@@ -20,15 +20,13 @@ import type { PreviewStage } from "@/lib/previewMode";
 // saved to the server automatically (boothConfigStore). Only settings that actually change the kiosk are offered here.
 // ---------------------------------------------------------------------------------------------------------------------
 
-type TabId = "style" | "theme" | "identity" | "start" | "colors" | "buttons" | "texts";
+type TabId = "style" | "colors" | "identity" | "texts" | "behavior";
 const TABS: { id: TabId; label: string; icon: string; stage: PreviewStage; hint: string }[] = [
-  { id: "style", label: "Gaya kiosk", icon: "layers", stage: "idle", hint: "Tema & tata letak dari layar awal sampai hasil" },
-  { id: "theme", label: "Tema bebas", icon: "palette", stage: "packages", hint: "Warna & bentuk tombol, kartu, font sendiri, latar tiap layar" },
-  { id: "identity", label: "Identitas", icon: "sparkles", stage: "idle", hint: "Logo dan nama brand" },
-  { id: "start", label: "Layar awal", icon: "home", stage: "idle", hint: "Tampilan saat kiosk menunggu" },
-  { id: "colors", label: "Warna & font", icon: "palette", stage: "packages", hint: "Tema, warna aksen, huruf" },
-  { id: "buttons", label: "Tombol & tampilan", icon: "sliders", stage: "packages", hint: "Bentuk, ukuran, animasi" },
+  { id: "style", label: "Gaya kiosk", icon: "layers", stage: "idle", hint: "Satu pilihan gaya dan tata letak dari layar awal sampai hasil" },
+  { id: "colors", label: "Warna & tombol", icon: "palette", stage: "packages", hint: "Tema terang/gelap, warna aksen, huruf, bentuk tombol, dan tema lanjutan" },
+  { id: "identity", label: "Identitas & layar awal", icon: "sparkles", stage: "idle", hint: "Logo, nama brand, kontak, dan tampilan saat kiosk menunggu" },
   { id: "texts", label: "Teks layar", icon: "layers", stage: "packages", hint: "Judul di tiap langkah" },
+  { id: "behavior", label: "Waktu & animasi", icon: "sliders", stage: "packages", hint: "Batas waktu sesi, animasi, dan keyboard layar" },
 ];
 
 const ACCENT_SWATCHES = ["#4F4FE8", "#7C3AED", "#DB2777", "#E11D48", "#EA580C", "#CA8A04", "#16A34A", "#0D9488", "#0284C7", "#111827"];
@@ -288,7 +286,7 @@ export default function AdminPlaceholder({ onOpenAdvance }: { onOpenAdvance?: ()
           <div className="flex flex-wrap items-center gap-2">
             {onOpenAdvance ? (
               <button type="button" onClick={onOpenAdvance} className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-3.5 py-2 text-sm font-semibold text-white shadow-md shadow-accent/25 transition hover:brightness-110">
-                <Icon name="layers" className="h-4 w-4" /> Advance (rancang ulang)
+                <Icon name="layers" className="h-4 w-4" /> Desain layar
               </button>
             ) : (
               <Link href="/admin/ui-builder/idle" className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-3.5 py-2 text-sm font-semibold text-white shadow-md shadow-accent/25 transition hover:brightness-110">
@@ -359,7 +357,7 @@ export default function AdminPlaceholder({ onOpenAdvance }: { onOpenAdvance?: ()
                       );
                     })}
                   </div>
-                  <p className="mt-3 text-xs text-fg/50">Layar penuh paling bagus dengan cover foto/video (tab Layar awal). Terbelah menampilkan cover di sisi gambar.</p>
+                  <p className="mt-3 text-xs text-fg/50">Layar penuh paling bagus dengan cover foto/video (tab Identitas & layar awal). Terbelah menampilkan cover di sisi gambar.</p>
                 </Card>
                 <Card title="Tata letak pilih paket" description="Cara paket ditampilkan ke pelanggan.">
                   <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
@@ -394,11 +392,9 @@ export default function AdminPlaceholder({ onOpenAdvance }: { onOpenAdvance?: ()
               </>
             )}
 
-            {tab === "theme" && <BrandThemePanel onPreview={setThemeStage} />}
-
             {tab === "identity" && (
               <>
-                <Card title="Logo" description="Tampil di layar awal kiosk. PNG transparan paling bagus. Kalau logo sudah memuat nama studio, matikan juga judul teks di tab Layar awal.">
+                <Card title="Logo" description="Tampil di layar awal kiosk. PNG transparan paling bagus. Kalau logo sudah memuat nama studio, matikan juga judul teks di bagian Teks di layar awal di bawah.">
                   <div className="grid gap-5 md:grid-cols-2">
                     <MediaPicker label="File logo" hint="PNG / SVG / JPG. Otomatis dikecilkan agar ringan." value={config.logoUrl} accept="image/*" alpha maxDimension={1200} onPick={(dataUrl) => set("logoUrl", dataUrl)} onClear={() => set("logoUrl", null)} />
                     <Slider label="Ukuran logo" value={config.logoScale} min={60} max={180} onChange={(value) => set("logoScale", value)} hint="Berlaku di layar awal." />
@@ -424,11 +420,6 @@ export default function AdminPlaceholder({ onOpenAdvance }: { onOpenAdvance?: ()
                     <Field label="Tagline"><input className={inputClass} value={config.tagline} onChange={(event) => set("tagline", event.target.value)} /></Field>
                   </div>
                 </Card>
-              </>
-            )}
-
-            {tab === "start" && (
-              <>
                 {config.idleDesign?.enabled && <p role="status" className="rounded-2xl bg-amber-500/10 px-4 py-3 text-sm font-medium text-amber-600">Layar awal sedang memakai layout dari UI Builder. Teks, logo, cover, dan banner di sini tetap dipakai, tapi sakelar tampil/sembunyi diatur lewat blok di UI Builder.</p>}
                 <Card title="Teks di layar awal" description="Matikan sakelar kalau kamu hanya ingin logo tanpa tulisan. Teks yang kosong juga tidak ditampilkan.">
                   <div className="space-y-4">
@@ -461,6 +452,7 @@ export default function AdminPlaceholder({ onOpenAdvance }: { onOpenAdvance?: ()
                 </Card>
               </>
             )}
+
 
             {tab === "colors" && (
               <>
@@ -526,11 +518,6 @@ export default function AdminPlaceholder({ onOpenAdvance }: { onOpenAdvance?: ()
                     ))}
                   </div>
                 </Card>
-              </>
-            )}
-
-            {tab === "buttons" && (
-              <>
                 <Card title="Bentuk tombol" description="Berlaku untuk semua tombol di kiosk.">
                   <Segmented
                     value={config.buttonStyle}
@@ -557,6 +544,18 @@ export default function AdminPlaceholder({ onOpenAdvance }: { onOpenAdvance?: ()
                   <Slider label="Skala tampilan" value={config.uiScale ?? 100} min={85} max={125} step={5} onChange={(value) => set("uiScale", value)} />
                   <p className="mt-3 rounded-xl bg-fg/[0.04] px-3.5 py-2.5 text-xs text-fg/55">Lihat hasilnya langsung di pratinjau. Jika ada layar yang terlalu penuh, turunkan skala sedikit.</p>
                 </Card>
+                <details className="group rounded-3xl border border-fg/10 bg-surface shadow-glass [&_summary::-webkit-details-marker]:hidden">
+                  <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-4 md:px-6">
+                    <span><span className="block font-display text-lg font-semibold tracking-tight">Tema lanjutan</span><span className="mt-0.5 block text-sm text-fg/55">Warna tombol dan kartu satu per satu, font sendiri, dan latar tiap layar. Kosongkan untuk mengikuti pengaturan di atas.</span></span>
+                    <span aria-hidden className="text-sm transition group-open:rotate-180">▾</span>
+                  </summary>
+                  <div className="border-t border-fg/10 p-4 md:p-5"><BrandThemePanel onPreview={setThemeStage} /></div>
+                </details>
+              </>
+            )}
+
+            {tab === "behavior" && (
+              <>
                 <Card title="Batas waktu sesi" description="Waktu tiap pelanggan, dihitung sejak pembayaran berhasil sampai selesai edit foto (pilih frame, sesi foto, dan edit). Habis waktu, foto yang sudah diambil dilanjutkan ke hasil supaya antrean tidak tertahan.">
                   <div className="flex flex-wrap items-center gap-3">
                     <input className={`${inputClass} !mt-0 w-28`} type="number" min={1} max={60} value={config.sessionTimerMinutes} onChange={(event) => set("sessionTimerMinutes", Math.max(1, Math.min(60, Math.round(Number(event.target.value) || 1))))} aria-label="Batas waktu sesi (menit)" />
@@ -589,7 +588,7 @@ export default function AdminPlaceholder({ onOpenAdvance }: { onOpenAdvance?: ()
           </div>
       </div>
 
-      <div className="min-h-0 lg:overflow-y-auto lg:overscroll-contain lg:pb-3"><KioskPreviewFrame focusStage={tab === "theme" ? themeStage : activeTab.stage} stickyTop={0} /></div>
+      <div className="min-h-0 lg:overflow-y-auto lg:overscroll-contain lg:pb-3"><KioskPreviewFrame focusStage={tab === "colors" ? themeStage : activeTab.stage} stickyTop={0} /></div>
     </div>
   );
 }

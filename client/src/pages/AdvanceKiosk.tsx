@@ -21,27 +21,16 @@ const SCREENS: { key: DesignScreen; configKey: "idleDesign" | "tutorialDesign" |
   { key: "result", configKey: "resultDesign", hint: "Hasil foto, QR unduh, cetak, kirim, dan mulai ulang." },
 ];
 
-type Goto = (target: "control" | "flow") => void;
-
-export default function AdvanceKiosk({ onGoto }: { onGoto: Goto }) {
+export default function AdvanceKiosk() {
   const config = useBoothConfig((s) => s.config);
   const designOf = (configKey: (typeof SCREENS)[number]["configKey"]) => config[configKey] as ScreenDesign | null | undefined;
   const customCount = SCREENS.filter((screen) => designOf(screen.configKey)?.enabled).length;
 
   return (
     <div className="space-y-5 lg:h-full lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain lg:pb-3 lg:pr-2">
-      <div className={`${panel} flex flex-wrap items-center justify-between gap-4`}>
-        <div className="min-w-0">
-          <h2 className="font-display text-2xl font-semibold">Advance</h2>
-          <p className="mt-1 max-w-2xl text-sm text-fg/55">
-            Rancang ulang kiosk sampai ke tiap tombol: geser, besarkan, ganti warna, bentuk, dan tulisannya, sembunyikan yang tidak perlu, atau tambah teks, gambar, video, dan teks berjalan sendiri. Hasilnya langsung dipakai semua kiosk setelah diterbitkan.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="rounded-full bg-accent/10 px-3 py-1.5 text-xs font-semibold text-accent">{customCount} dari {SCREENS.length} layar memakai desain sendiri</span>
-          <button type="button" onClick={() => onGoto("control")} className="inline-flex items-center gap-1.5 rounded-xl border border-fg/10 px-3.5 py-2 text-sm font-medium text-fg/70 transition hover:border-accent/50 hover:text-fg"><Icon name="palette" className="h-4 w-4" /> Tema & warna cepat</button>
-          <button type="button" onClick={() => onGoto("flow")} className="inline-flex items-center gap-1.5 rounded-xl border border-fg/10 px-3.5 py-2 text-sm font-medium text-fg/70 transition hover:border-accent/50 hover:text-fg"><Icon name="shuffle" className="h-4 w-4" /> Urutan layar</button>
-        </div>
+      <div className={`${panel} flex flex-wrap items-center justify-between gap-3 !p-4`}>
+        <p className="max-w-2xl text-sm text-fg/55">Pilih satu layar lalu atur tiap elemennya: geser, besarkan, ganti warna dan tulisan, sembunyikan, atau tambah teks, gambar, dan video. Perubahan jadi draf dan baru dipakai pelanggan setelah Terbitkan.</p>
+        <span className="rounded-full bg-accent/10 px-3 py-1.5 text-xs font-semibold text-accent">{customCount} dari {SCREENS.length} layar memakai desain sendiri</span>
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -70,12 +59,6 @@ export default function AdvanceKiosk({ onGoto }: { onGoto: Goto }) {
             </Link>
           );
         })}
-      </div>
-
-      <div className={`${panel} grid gap-4 text-sm text-fg/60 md:grid-cols-3`}>
-        <div><p className="font-semibold text-fg">Tiap elemen bisa diatur</p><p className="mt-1">Posisi, ukuran, warna, border, sudut, tulisan tombol, bentuk tombol jepret, dan urutan tumpukan.</p></div>
-        <div><p className="font-semibold text-fg">Aman dicoba</p><p className="mt-1">Perubahan disimpan sebagai draf. Pelanggan baru melihatnya setelah tombol Terbitkan ditekan, dan "Nonaktifkan" mengembalikan tampilan bawaan.</p></div>
-        <div><p className="font-semibold text-fg">Lebar dan tegak</p><p className="mt-1">Tiap layar punya susunan sendiri untuk layar lebar dan tegak. Pakai "Coba layar" untuk menguji sebelum diterbitkan.</p></div>
       </div>
     </div>
   );

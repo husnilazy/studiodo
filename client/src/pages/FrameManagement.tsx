@@ -425,10 +425,13 @@ export default function FrameManagement() {
           <h1 className="mt-2 font-display text-3xl font-bold md:text-4xl">Manajemen Frame</h1>
           <p className="mt-1 max-w-2xl text-sm text-[var(--kiosk-muted)]">Kelola frame, stop motion, stiker, dan output strip dalam satu tempat.</p>
         </div>
+        <div className="flex flex-wrap items-center gap-2">
+        <Link href="/admin/custom-frames" className="rounded-2xl border border-fg/15 bg-surface px-5 py-3 text-sm font-semibold text-fg/80 transition hover:border-accent hover:text-fg">Frame Pelanggan</Link>
         <label className="cursor-pointer rounded-2xl bg-accent px-5 py-3 font-semibold shadow-lg shadow-accent/20">
           + Upload batch PNG
           <input type="file" accept="image/png" multiple className="hidden" onChange={(event) => { setTab("frames"); readFiles(event.target.files); event.target.value = ""; }} />
         </label>
+        </div>
       </header>
 
       <nav className="sticky top-0 z-20 -mx-5 mt-5 border-b border-fg/10 bg-[var(--kiosk-background)]/90 px-5 backdrop-blur md:-mx-10 md:px-10">

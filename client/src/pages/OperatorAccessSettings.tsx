@@ -3,11 +3,12 @@ import { useBoothConfig, type BoothConfig } from "@/lib/boothConfigStore";
 import { inputClass, sectionClass } from "@/lib/adminUi";
 import { pushToast } from "@/lib/toastStore";
 
-type Draft = Pick<BoothConfig, "operatorPin" | "operatorEntryCorner" | "operatorEntryTaps">;
+type Draft = Pick<BoothConfig, "operatorPin" | "operatorEntryCorner" | "operatorEntryTaps" | "offlineModeEnabled">;
 const pickDraft = (config: BoothConfig): Draft => ({
   operatorPin: config.operatorPin ?? "",
   operatorEntryCorner: config.operatorEntryCorner ?? "bl",
   operatorEntryTaps: config.operatorEntryTaps ?? 5,
+  offlineModeEnabled: config.offlineModeEnabled,
 });
 
 const CORNERS: { id: Draft["operatorEntryCorner"]; label: string; pos: string }[] = [
@@ -82,6 +83,17 @@ export default function OperatorAccessSettings() {
           </div>
         </div>
         <p className="mt-4 text-xs text-fg/45">Cadangan: tombol Ctrl+Shift+O di keyboard juga membuka konsol operator (dengan PIN yang sama) dan Ctrl+Shift+A membuka admin.</p>
+      </section>
+
+      <section className={`${sectionClass} xl:col-span-2`}>
+        <p className="eyebrow">INTERNET PUTUS</p>
+        <h2 className="font-display text-xl font-semibold">Offline mode</h2>
+        <label className="mt-4 flex items-center gap-3">
+          <input type="checkbox" checked={draft.offlineModeEnabled} onChange={(e) => set("offlineModeEnabled", e.target.checked)} />
+          <span className="text-sm text-fg/70">Izinkan sesi tetap jalan saat internet putus (paket terakhir, bayar manual, foto dan print lokal)</span>
+        </label>
+        <p className="mt-2 max-w-3xl text-xs leading-relaxed text-fg/50">Foto disimpan di komputer ini lalu dikirim otomatis begitu internet kembali. Sesi berbayar saat offline membutuhkan <strong>PIN operator</strong> di atas, dan tercatat sebagai &ldquo;Offline&rdquo; di Finance → Semua transaksi supaya pembayarannya bisa dicek manual. Link/QR foto menyusul setelah online.</p>
+        {draft.offlineModeEnabled && draft.operatorPin === "" && <p className="mt-3 rounded-xl border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-600">Offline mode aktif tetapi PIN operator kosong. Pasang PIN agar pembayaran tunai saat offline tidak bisa disalahgunakan.</p>}
       </section>
 
       <div className="flex items-center gap-3 xl:col-span-2">

@@ -490,6 +490,7 @@ sessionsRouter.get("/admin/overview", requireAdminAuth, async (req, res) => {
 
     db.select({
     id: sessions.id,
+    kioskKeyId: sessions.kioskKeyId,
     paymentMethod: sessions.paymentMethod,
     paymentStatus: sessions.paymentStatus,
     totalAmount: sessions.totalAmount,

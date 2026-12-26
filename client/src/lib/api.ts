@@ -409,6 +409,12 @@ export const api = {
     request<{ ok: boolean }>("/crm/customer", { method: "PUT", body: JSON.stringify(body) }),
   getCrmExport: (params: CrmQuery = {}) => request<{ items: CrmCustomer[] }>(`/crm/export?${crmQs(params)}`),
   getLive: () => request<LiveData>("/live"),
+  getPushKey: () => request<{ publicKey: string }>("/push/key"),
+  subscribePush: (subscription: unknown, prefs: { payments: boolean; problems: boolean; offline: boolean }) => request<{ ok: boolean }>("/push/subscribe", { method: "POST", body: JSON.stringify({ subscription, prefs }) }),
+  unsubscribePush: (endpoint: string) => request<{ ok: boolean }>("/push/unsubscribe", { method: "POST", body: JSON.stringify({ endpoint }) }),
+  pushStatus: (endpoint: string) => request<{ subscribed: boolean; prefs: { payments: boolean; problems: boolean; offline: boolean } | null; devices: number }>(`/push/status?endpoint=${encodeURIComponent(endpoint)}`),
+  setPushPrefs: (endpoint: string, prefs: { payments: boolean; problems: boolean; offline: boolean }) => request<{ ok: boolean }>("/push/prefs", { method: "POST", body: JSON.stringify({ endpoint, prefs }) }),
+  testPush: () => request<{ ok: boolean; sent: number }>("/push/test", { method: "POST", body: "{}" }),
   /** First-run activation: needs the tenant admin's login (adminToken) and the booth key; binds this computer. */
   activateKiosk: (body: { key: string; deviceId: string }) =>
     request<{ deviceToken: string; booth: { id: string; label: string | null; licenseType: string; locked: boolean; reason: string | null } }>("/kiosk-keys/activate", { method: "POST", body: JSON.stringify(body) }),

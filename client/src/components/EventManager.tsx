@@ -455,10 +455,10 @@ function EventEditor({ event, booths, onClose, onSaved }: { event: EventItem | n
                 </label>
               ))}
             </div>
-            {booths.length === 0 && <p className="mt-2 text-xs text-amber-500">Belum ada booth. Buat kiosk key dulu di menu Kiosk.</p>}
+            {booths.length === 0 && <p className="mt-2 text-xs text-amber-500">Belum ada booth. Buat key booth dulu di Perangkat Booth → Booth & Key.</p>}
             <div className="mt-3 rounded-xl bg-fg/[0.05] px-4 py-3 text-xs leading-relaxed text-fg/65">
               <p><b>Booth Standar</b> tetap berjualan seperti biasa di luar event, dan memakai tampilan event hanya saat event ini berlangsung.</p>
-              <p className="mt-1"><b>Booth Khusus event</b> terkunci di luar jadwal event. Ubah mode booth kapan saja di menu Kiosk.</p>
+              <p className="mt-1"><b>Booth Khusus event</b> terkunci di luar jadwal event. Ubah mode booth kapan saja di Perangkat Booth → Booth & Key.</p>
             </div>
             <label className="mt-3 flex items-start gap-3 rounded-xl border border-fg/10 px-3.5 py-3 text-sm">
               <input type="checkbox" className="mt-0.5 h-4 w-4 accent-[var(--accent,#7c6cff)]" checked={form.revertToStandard} onChange={(e) => set("revertToStandard", e.target.checked)} />
@@ -623,27 +623,9 @@ export default function EventManager() {
         <EventDashboard event={opened} boothNames={boothNames} onBack={() => setOpenId(null)} onEdit={() => setEditing(opened)} />
       ) : (
         <>
-          <div className={`${panel} flex flex-wrap items-center gap-4`}>
-            <div className="min-w-0 flex-1">
-              <p className="eyebrow">EVENT</p>
-              <h2 className="font-display text-2xl font-semibold">Acara &amp; event</h2>
-              <p className="mt-1 text-sm text-fg/55">Atur event untuk setiap booth: jadwal, gratis atau berbayar, batas waktu, dan kuota. Tiap event punya dashboard sendiri.</p>
-            </div>
-            {liveCount > 0 && <span className="rounded-full bg-emerald-400/15 px-3 py-1.5 text-xs font-semibold text-emerald-600 dark:text-emerald-300">{liveCount} sedang berlangsung</span>}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-sm text-fg/55">{liveCount > 0 ? <span className="rounded-full bg-emerald-400/15 px-3 py-1.5 text-xs font-semibold text-emerald-600 dark:text-emerald-300">{liveCount} sedang berlangsung</span> : "Atur jadwal, aturan sesi, frame, dan branding per acara. Selesai acara, booth kembali normal."}</p>
             <button type="button" onClick={() => setEditing("new")} className="rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-accent/20">+ Event baru</button>
-          </div>
-
-          <div className={`${panel} grid gap-4 sm:grid-cols-3`}>
-            {([
-              ["1", "Buat event", "Isi nama, jadwal, booth yang menjalankan, dan aturan sesi (gratis, timer, kuota)."],
-              ["2", "Atur frame & branding", "Unggah frame khusus dan sesuaikan warna, teks, dan logo untuk acara ini saja."],
-              ["3", "Pantau & cetak", "Lihat dashboard dan galeri event, cetak tambahan langsung. Selesai acara, booth kembali normal."],
-            ] as const).map(([n, title, text]) => (
-              <div key={n} className="flex gap-3">
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent/10 text-sm font-semibold text-accent">{n}</span>
-                <div><p className="text-sm font-semibold">{title}</p><p className="text-xs leading-relaxed text-fg/55">{text}</p></div>
-              </div>
-            ))}
           </div>
 
           {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
@@ -674,7 +656,7 @@ export default function EventManager() {
                   {e.kioskKeyIds.length === 0 ? "Semua booth" : e.kioskKeyIds.map((id) => boothNames.get(id) ?? "Booth dihapus").join(", ")}
                   {" · "}{e.freeEntry ? "Gratis" : "Berbayar"}{e.sessionCap ? ` · kuota ${e.sessionCap}` : ""}
                 </p>
-                <div className="flex items-center justify-between rounded-xl bg-fg/[0.05] px-4 py-2.5 text-sm"><span className="text-fg/55">Sesi berjalan</span><span className="font-display text-lg font-semibold">{e.sessionCount}</span></div>
+                <div className="flex items-center justify-between rounded-xl bg-fg/[0.05] px-4 py-2.5 text-sm"><span className="text-fg/55">Sesi tercatat</span><span className="font-display text-lg font-semibold">{e.sessionCount}</span></div>
                 <div className="mt-auto flex flex-wrap items-center gap-2">
                   <button type="button" onClick={() => setOpenId(e.id)} className="rounded-xl bg-accent px-4 py-2 text-sm font-semibold text-white">Buka dashboard</button>
                   <button type="button" onClick={() => setEditing(e)} className="rounded-xl border border-fg/15 px-4 py-2 text-sm">Atur</button>

@@ -35,7 +35,7 @@ export default function PhoneLinkModal({ onClose }: { onClose: () => void }) {
     <div className="fixed inset-0 z-[1300] flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Luncurkan di HP" onClick={onClose}>
       <div className="w-full max-w-sm rounded-[2rem] border border-fg/10 bg-surface p-7 text-center shadow-glass" onClick={(e) => e.stopPropagation()}>
         <h2 className="font-display text-xl font-bold">Luncurkan di HP</h2>
-        <p className="mt-1 text-sm text-fg/55">Pindai QR ini dengan kamera HP. Admin langsung terbuka tanpa login, dan HP itu tetap masuk 30 hari.</p>
+        <p className="mt-1 text-sm text-fg/55">Pindai QR ini dengan kamera HP. Halaman pantau booth (pendapatan, status, notifikasi) langsung terbuka tanpa login, dan HP itu tetap masuk 30 hari. Pasang sebagai aplikasi dari halaman itu.</p>
         <div className="mx-auto mt-5 flex h-[272px] w-[272px] items-center justify-center rounded-2xl bg-white p-2">
           {link && left > 0 ? <img src={link.qr} alt="QR akses admin di HP" className="h-full w-full" /> : link ? <p className="px-4 text-sm font-semibold text-black/60">Tautan kedaluwarsa</p> : error ? <p className="px-4 text-sm text-red-500">{error}</p> : <Spinner />}
         </div>

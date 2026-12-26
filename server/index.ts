@@ -32,6 +32,9 @@ import { portalRouter, billingWebhookRouter } from "./routes/portal.js";
 import { posRouter } from "./routes/pos.js";
 import { crewRouter, crewAuthRouter } from "./routes/crew.js";
 import { financeRouter } from "./routes/finance.js";
+import { revenueSharesRouter } from "./routes/revenueShares.js";
+import { pushRouter } from "./routes/push.js";
+import { watchBooths } from "./lib/webPush.js";
 import { publicInvoiceRouter } from "./routes/publicInvoice.js";
 import { crmRouter } from "./routes/crm.js";
 import { accountEmailRouter } from "./routes/accountEmail.js";
@@ -140,6 +143,8 @@ app.use("/api/pos", posRouter);
 app.use("/api/crew", crewRouter);
 app.use("/api/crew-auth", crewAuthRouter);
 app.use("/api/finance", financeRouter);
+app.use("/api/revenue-shares", revenueSharesRouter);
+app.use("/api/push", pushRouter);
 app.use("/api/live", liveRouter);
 app.use("/api/portal", portalRouter);
 app.use("/api/billing", billingWebhookRouter);
@@ -231,6 +236,13 @@ function startNotificationRules() {
   setInterval(run, 30 * 60 * 1000);
 }
 
+// Phone alerts (Web Push) for booths that went quiet or report a broken camera/printer. Memory-only cooldowns, so a restart may repeat one alert.
+function startBoothWatch() {
+  const run = () => watchBooths().catch((error: any) => console.error("[STUDIODO] pemantau booth gagal:", error?.message ?? error));
+  setTimeout(run, 90_000);
+  setInterval(run, 2 * 60 * 1000);
+}
+
 // Follow-up reminders: tasks that came due since the last run raise one entry in the activity feed. Idempotent.
 function startLeadReminders() {
   const run = () => runLeadReminders().catch((error: any) => console.error("[STUDIODO] pengingat follow-up gagal:", error?.message ?? error));
@@ -254,6 +266,7 @@ if (!process.env.VERCEL) {
     checkDatabase();
     startKeepDbWarm();
     startNotificationRules();
+    startBoothWatch();
     startLeadReminders();
     startContentPublisher(); // Instagram scheduler (renders with Chrome, so only on the PC-hosted server)
   });

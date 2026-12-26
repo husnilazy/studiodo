@@ -95,6 +95,8 @@ export interface StudiodoBridgeAPI {
   printerConnections?: () => Promise<{ ok: boolean; printers: StudiodoPrinterConnection[]; error?: string }>;
   probePrinterHost?: (host: string) => Promise<{ ok: boolean; reachable?: boolean; openPorts?: number[]; error?: string }>;
   openPrinterSettings?: () => Promise<{ ok: boolean }>;
+  readBorderless?: (payload: { printerName: string }) => Promise<{ ok: boolean; error?: string; supportsBorderless?: boolean; borderless?: string | null; paper?: string; paperType?: string; extension?: string | null; has4x6?: boolean; hasExtension?: boolean }>;
+  applyBorderless?: (payload: { printerName: string; level?: "0" | "1" | "2" | "3"; dryRun?: boolean }) => Promise<{ ok: boolean; error?: string; applied?: boolean; paper?: string }>;
   waitPrintDone: (payload: { printerName?: string; timeoutMs?: number }) => Promise<{ ok: boolean; unknown?: boolean; timedOut?: boolean; error?: string }>;
   printImage: (payload: StudiodoPrintPayload) => Promise<{ ok: boolean; error?: string }>;
   fetchImage?: (payload: { url: string }) => Promise<{ ok: boolean; dataUrl?: string; error?: string }>;

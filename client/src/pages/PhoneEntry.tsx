@@ -14,7 +14,7 @@ export default function PhoneEntry({ code }: { code: string }) {
         if (cancelled) return;
         if (!r?.token) throw new Error("Tautan tidak valid.");
         rememberAdminOnThisBrowser(r.token);
-        window.location.replace(`${window.location.pathname}${window.location.search}#/admin`); // drops the code from the address bar and history
+        window.location.replace(`${window.location.pathname}${window.location.search}#/m`); // drops the code from the address bar and history
       })
       .catch((e) => { if (!cancelled) setError(e instanceof Error ? e.message : "Gagal masuk."); });
     return () => { cancelled = true; };
@@ -31,7 +31,7 @@ export default function PhoneEntry({ code }: { code: string }) {
       ) : (
         <>
           <div className="h-8 w-8 animate-spin rounded-full border-2 border-accent/25 border-t-accent" />
-          <p className="text-sm text-fg/60">Membuka admin…</p>
+          <p className="text-sm text-fg/60">Membuka pemantau booth…</p>
         </>
       )}
     </div>

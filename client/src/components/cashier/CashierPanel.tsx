@@ -172,7 +172,7 @@ function TodayOrders({ api, catalog, boothId, version, onChanged }: { api: Finan
   );
 }
 
-type Tab = "sell" | "queue" | "today" | "shift" | "history" | "crew";
+type Tab = "sell" | "queue" | "shift" | "history" | "crew";
 
 export default function CashierPanel({ api, role }: { api: FinanceApi; role: "owner" | "crew" }) {
   const [drawer, setDrawer] = useState<string | null>(() => (role === "owner" ? localStorage.getItem(DRAWER_KEY) : null));
@@ -207,7 +207,7 @@ export default function CashierPanel({ api, role }: { api: FinanceApi; role: "ow
   if (!catalog) return <div className="flex justify-center py-16"><Spinner /></div>;
   const boothId = catalog.boothId;
   const tabs: { id: Tab; label: string }[] = [
-    { id: "sell", label: "Jual" }, { id: "queue", label: "Antrean" }, { id: "today", label: "Hari ini" }, { id: "shift", label: "Shift" },
+    { id: "sell", label: "Jual" }, { id: "queue", label: "Antrean" }, { id: "shift", label: "Shift & penjualan" },
     ...(role === "crew" ? [{ id: "history" as Tab, label: "Riwayat booth" }] : [{ id: "crew" as Tab, label: "Crew & PIN" }]),
   ];
   return (
@@ -231,8 +231,12 @@ export default function CashierPanel({ api, role }: { api: FinanceApi; role: "ow
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-3">
         {tab === "sell" && (shift ? <SellScreen key={boothId ?? "shared"} api={api} catalog={catalog} boothId={boothId} onSold={refresh} /> : <OpenShift api={api} role={role} boothId={boothId} onDone={refresh} />)}
         {tab === "queue" && <QueuePanel key={boothId ?? "shared"} api={api} role={role} booths={catalog.booths} drawerBoothId={boothId} />}
-        {tab === "today" && <TodayOrders api={api} catalog={catalog} boothId={boothId} version={version} onChanged={refresh} />}
-        {tab === "shift" && (shift ? <ShiftPanel api={api} shift={shift} boothId={boothId} onChanged={refresh} /> : <OpenShift api={api} role={role} boothId={boothId} onDone={refresh} />)}
+        {tab === "shift" && (
+          <div className="space-y-3">
+            {shift ? <ShiftPanel api={api} shift={shift} boothId={boothId} onChanged={refresh} /> : <OpenShift api={api} role={role} boothId={boothId} onDone={refresh} />}
+            <TodayOrders api={api} catalog={catalog} boothId={boothId} version={version} onChanged={refresh} />
+          </div>
+        )}
         {tab === "history" && role === "crew" && <TransactionHistory api={api} role="crew" />}
         {tab === "crew" && role === "owner" && <CrewSettings api={api} booths={catalog.booths} hasPin={catalog.settings.hasPin} onPinSaved={refresh} />}
       </div>

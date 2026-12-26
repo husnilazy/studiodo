@@ -32,14 +32,18 @@ function readTemplate() {
   try { return localStorage.getItem(TEMPLATE_KEY) || DEFAULT_WA_TEMPLATE; } catch { return DEFAULT_WA_TEMPLATE; }
 }
 
-function Stat({ label, value, detail }: { label: string; value: string; detail?: string }) {
-  return (
-    <div className={`${panel} !px-4 !py-3`}>
+function Stat({ label, value, detail, onClick, active }: { label: string; value: string; detail?: string; onClick?: () => void; active?: boolean }) {
+  const body = (
+    <>
       <p className="text-[11px] font-semibold uppercase tracking-[.14em] text-fg/45">{label}</p>
       <p className="mt-1 font-display text-2xl font-semibold tracking-tight">{value}</p>
       {detail && <p className="mt-0.5 truncate text-xs text-accent">{detail}</p>}
-    </div>
+    </>
   );
+  const cls = `${panel} !px-4 !py-3 text-left`;
+  return onClick
+    ? <button type="button" onClick={onClick} aria-pressed={active} className={`${cls} transition hover:border-accent/50 ${active ? "!border-accent bg-accent/[0.06]" : ""}`}>{body}</button>
+    : <div className={cls}>{body}</div>;
 }
 
 function WhatsAppButton({ customer, brand, large }: { customer: CrmCustomer; brand: string; large?: boolean }) {
@@ -265,11 +269,10 @@ export default function CrmPanel() {
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-4">
-      <div className="grid shrink-0 grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-5">
-        <Stat label="Pelanggan" value={String(summary?.customers ?? 0)} detail={`${summary?.new30d ?? 0} baru 30 hari terakhir`} />
+      <div className="grid shrink-0 grid-cols-2 gap-3 lg:grid-cols-4">
+        <Stat label="Pelanggan" value={String(summary?.customers ?? 0)} detail={`${summary?.new30d ?? 0} baru 30 hari terakhir`} onClick={() => setFilter("all")} active={filter === "all"} />
         <Stat label="Punya WhatsApp" value={String(summary?.withWhatsapp ?? 0)} detail="Bisa dihubungi langsung" />
-        <Stat label="Pelanggan setia" value={String(summary?.returning ?? 0)} detail="Datang 2× atau lebih" />
-        <Stat label="Boleh dipublikasi" value={String(summary?.consent ?? 0)} />
+        <Stat label="Pelanggan setia" value={String(summary?.returning ?? 0)} detail="Datang 2× atau lebih" onClick={() => setFilter(filter === "returning" ? "all" : "returning")} active={filter === "returning"} />
         <Stat label="Total belanja" value={rupiahShort(summary?.lifetimeSpend ?? 0)} />
       </div>
 

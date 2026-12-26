@@ -26,6 +26,8 @@ import VoucherManagement from "./VoucherManagement";
 import DailyIncomePanel from "@/components/finance/DailyIncomePanel";
 import TransactionHistory from "@/components/finance/TransactionHistory";
 import BoothPricePanel from "@/components/finance/BoothPricePanel";
+import RevenueSharePanel from "@/components/finance/RevenueSharePanel";
+import AdditionalPrintCard from "@/components/AdditionalPrintCard";
 import CashierPanel from "@/components/cashier/CashierPanel";
 import { ownerApi } from "@/lib/financeApi";
 import CameraSettings from "./CameraSettings";
@@ -44,22 +46,21 @@ import AppTour from "@/components/AppTour";
 import { TOUR_STEPS, pendingTour, type TourStep } from "@/lib/tourSteps";
 import type { StudiodoUpdaterStatus } from "@/types/electron";
 
-type Section = "monitor" | "control" | "advance" | "gallery" | "kiosk" | "flow" | "events" | "cashier" | "finance" | "crm" | "traffic" | "media";
+type Section = "monitor" | "control" | "kiosk" | "events" | "cashier" | "finance" | "crm" | "media";
+// Menus that used to be separate and now live as tabs inside another one (old tour steps / saved sessions still use these ids).
+const LEGACY_SECTIONS = { advance: ["control", "design"], flow: ["control", "flow"], gallery: ["control", "gallery"], traffic: ["monitor", "stats"] } as const;
+type LegacySection = keyof typeof LEGACY_SECTIONS;
 const sections: { id: Section; label: string; icon: string; group: string; hint: string }[] = [
-  { id: "monitor", label: "Monitor Booth", icon: "dashboard", group: "Operasional", hint: "Semua booth dalam satu layar: siapa yang sedang sesi, menunggu bayar, atau offline." },
-  { id: "control", label: "Kustomisasi Kiosk", icon: "sliders", group: "Tampilan", hint: "Logo, warna, tombol, dan teks kiosk — lihat hasilnya langsung di pratinjau kiosk asli." },
-  { id: "advance", label: "Advance", icon: "layers", group: "Tampilan", hint: "Rancang ulang tiap layar kiosk sampai ke tombolnya: posisi, ukuran, warna, tulisan, dan elemen tambahan." },
-  { id: "gallery", label: "Profil Gallery", icon: "sparkles", group: "Tampilan", hint: "Profil dan tampilan galeri publik hasil foto." },
-  { id: "kiosk", label: "Kiosk", icon: "monitor", group: "Operasional", hint: "Kunci kiosk, kamera, dan printer di PC booth." },
-  { id: "flow", label: "Flow Kiosk", icon: "shuffle", group: "Operasional", hint: "Urutan layar yang dilalui pelanggan." },
+  { id: "monitor", label: "Beranda", icon: "dashboard", group: "Operasional", hint: "Semua booth dalam satu layar, plus statistik sesi per hari." },
+  { id: "kiosk", label: "Perangkat Booth", icon: "monitor", group: "Operasional", hint: "Kunci booth, kamera, printer, dan akses operator di PC booth." },
   { id: "events", label: "Event", icon: "ticket", group: "Operasional", hint: "Atur event per booth, jadwal, dan kuota. Setiap event punya dashboard sendiri." },
+  { id: "control", label: "Tampilan Kiosk", icon: "sliders", group: "Tampilan", hint: "Tema, desain tiap layar, urutan layar, dan galeri publik. Pratinjau memakai kiosk asli." },
   { id: "cashier", label: "Kasir", icon: "ticket", group: "Bisnis", hint: "Terima pembayaran cash, buat invoice dan kode booth, kelola shift dan akun crew." },
-  { id: "finance", label: "Finance", icon: "wallet", group: "Bisnis", hint: "Penghasilan harian, transaksi, harga, dan voucher." },
-  { id: "crm", label: "Pelanggan / CRM", icon: "users", group: "Bisnis", hint: "Semua pelanggan di satu tempat: hubungi lewat WhatsApp, catatan, label, dan riwayat sesi." },
-  { id: "traffic", label: "Traffic", icon: "activity", group: "Bisnis", hint: "Jumlah sesi dan performa booth per hari." },
-  { id: "media", label: "Database Foto & Video", icon: "folder", group: "Bisnis", hint: "Semua foto, GIF, dan video dari setiap sesi." },
+  { id: "finance", label: "Finance", icon: "wallet", group: "Bisnis", hint: "Penghasilan, transaksi, harga paket, voucher, penarikan, dan bagi hasil." },
+  { id: "crm", label: "Pelanggan", icon: "users", group: "Bisnis", hint: "Semua pelanggan di satu tempat: hubungi lewat WhatsApp, catatan, label, dan riwayat sesi." },
+  { id: "media", label: "Foto & Video", icon: "folder", group: "Bisnis", hint: "Semua foto, GIF, dan video dari setiap sesi, bisa difilter per booth." },
 ];
-const sectionGroups = ["Tampilan", "Operasional", "Bisnis"];
+const sectionGroups = ["Operasional", "Tampilan", "Bisnis"];
 const money = (value: number) => new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 }).format(value);
 
 function Metric({ label, value, detail, icon = "chart" }: { label: string; value: string; detail?: string; icon?: string }) {
@@ -194,20 +195,6 @@ function SubscriptionBanner({ me }: { me: MeInfo }) {
   );
 }
 
-// "expired" = a session row that was opened but never paid (customer walked away, screen re-opened…). It used to be
-// lumped in with "pending", so the log kept showing PENDING next to the session that actually succeeded.
-function paymentStatusBadge(status: string, createdAt?: string | null) {
-  // A "pending" row older than a day can never be paid any more (QR expired) - show it as unpaid instead of "Menunggu bayar" forever.
-  if (status === "pending" && createdAt && Date.now() - new Date(createdAt).getTime() > 24 * 3600 * 1000) status = "expired";
-  switch (status) {
-    case "success": return { label: "Berhasil", className: "bg-emerald-400/15 text-emerald-600" };
-    case "failed": return { label: "Gagal", className: "bg-red-400/15 text-red-500" };
-    case "expired": return { label: "Tidak dibayar", className: "bg-fg/10 text-fg/50" };
-    default: return { label: "Menunggu bayar", className: "bg-amber-300/20 text-amber-600" };
-  }
-}
-const paymentMethodLabel = (method?: string | null) => ({ qris: "QRIS", doku: "DOKU QRIS", xendit: "QRIS", voucher: "Voucher", cash: "Cash", event: "Event gratis", offline: "Offline (cek manual)" } as Record<string, string>)[method ?? ""] ?? "belum dipilih";
-
 function TrafficMonitor({ sessions, traffic, metrics }: { sessions: any[]; traffic: any[]; metrics: any }) {
   const sortedTraffic = [...traffic].sort((left, right) => left.date.localeCompare(right.date));
   const peak = sortedTraffic.reduce((current, item) => item.visits > current.visits ? item : current, { date: "-", visits: 0, revenue: 0 });
@@ -245,27 +232,6 @@ function TrafficMonitor({ sessions, traffic, metrics }: { sessions: any[]; traff
         </section>
       </div>
 
-      <section className={panel}>
-        <div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-xs uppercase tracking-[.16em] text-accent">LIVE LOG</p><h3 className="mt-2 font-display text-2xl font-semibold">Aktivitas sesi terbaru</h3></div><span className="text-xs text-fg/40">{sessions.length} sesi total</span></div>
-        <div className="mt-5 divide-y divide-fg/10">
-          {sessions.filter((item) => item.paymentStatus !== "expired").slice(-6).reverse().map((item) => {
-            const status = paymentStatusBadge(item.paymentStatus, item.createdAt);
-            return (
-              <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-                <div>
-                  <p className="text-sm font-semibold">Sesi {String(item.id).slice(0, 8)}</p>
-                  <p className="mt-1 text-xs text-fg/40">{new Date(item.createdAt).toLocaleString("id-ID")} · {paymentMethodLabel(item.paymentMethod)}</p>
-                </div>
-                <div className="flex items-center gap-4">
-                  <span className="text-sm text-fg/60">{money(Number(item.totalAmount ?? 0))}</span>
-                  <span className={`rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase ${status.className}`}>{status.label}</span>
-                </div>
-              </div>
-            );
-          })}
-          {sessions.length === 0 && <p className="py-8 text-sm text-fg/40">Belum ada sesi tercatat.</p>}
-        </div>
-      </section>
       </div>
     </div>
   );
@@ -308,7 +274,7 @@ function formatDateInput(date: Date) {
 // customer's photos in.
 const MEDIA_LIBRARY_PAGE_SIZE = 24;
 
-function MediaLibrary({ sessions, metrics, downloadAsset, printAsset, downloadingKeys }: { sessions: any[]; metrics: any; downloadAsset: (item: { url: string; type: string; session: any }) => void; printAsset: (item: { url: string; type: string; session: any }) => void; downloadingKeys: Set<string> }) {
+function MediaLibrary({ sessions, downloadAsset, printAsset, downloadingKeys }: { sessions: any[]; downloadAsset: (item: { url: string; type: string; session: any }) => void; printAsset: (item: { url: string; type: string; session: any }) => void; downloadingKeys: Set<string> }) {
   const brandName = useBoothConfig((state) => state.config.brandName) || "kami";
   // Defaults to the last 7 days (not "show everything") — with hundreds of
   // sessions this page used to render every photo/video/GIF from all of them
@@ -318,6 +284,17 @@ function MediaLibrary({ sessions, metrics, downloadAsset, printAsset, downloadin
   const [dateFrom, setDateFrom] = useState(() => formatDateInput(new Date(Date.now() - 6 * 24 * 60 * 60 * 1000)));
   const [dateTo, setDateTo] = useState(() => formatDateInput(new Date()));
   const [query, setQuery] = useState("");
+  // Per-booth view: "all" | a booth (kiosk key) id | "none" (sessions from before booths were recorded).
+  const [boothFilter, setBoothFilter] = useState<string>("all");
+  const [typeFilter, setTypeFilter] = useState<"all" | "Foto" | "Video" | "GIF" | "Stop Motion">("all");
+  const [sortOrder, setSortOrder] = useState<"new" | "old" | "assets">("new");
+  const [booths, setBooths] = useState<{ id: string; label: string | null; revokedAt: string | null }[]>([]);
+  useEffect(() => { api.getKioskKeys().then((list) => setBooths(list ?? [])).catch(() => undefined); }, []);
+  const boothName = (id?: string | null) => {
+    if (!id) return "Tanpa booth";
+    const booth = booths.find((item) => item.id === id);
+    return booth ? (booth.label || `Booth ${id.slice(0, 4)}`) + (booth.revokedAt ? " (dicabut)" : "") : `Booth ${id.slice(0, 4)}`;
+  };
   const [visibleCount, setVisibleCount] = useState(MEDIA_LIBRARY_PAGE_SIZE);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [openSessionId, setOpenSessionId] = useState<string | null>(null);
@@ -343,23 +320,48 @@ function MediaLibrary({ sessions, metrics, downloadAsset, printAsset, downloadin
         const created = new Date(session.createdAt);
         if (dateFrom && created < new Date(`${dateFrom}T00:00:00`)) return false;
         if (dateTo && created > new Date(`${dateTo}T23:59:59`)) return false;
+        if (boothFilter === "none" ? session.kioskKeyId : boothFilter !== "all" && session.kioskKeyId !== boothFilter) return false;
+        if (typeFilter !== "all" && !sessionAssets(session).some((asset) => asset.type === typeFilter)) return false;
         if (q) {
           const haystack = `${session.customerWhatsapp ?? ""} ${session.customerEmail ?? ""} ${session.id}`.toLowerCase();
           if (!haystack.includes(q)) return false;
         }
         return true;
       })
-      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      .sort((a, b) => sortOrder === "assets" ? sessionAssets(b).length - sessionAssets(a).length : sortOrder === "old" ? new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime() : new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }, [sessionsWithMedia, dateFrom, dateTo, query, boothFilter, typeFilter, sortOrder]);
+
+  // One summary card per booth, over the date range (before the booth/type filters so the cards stay clickable).
+  const boothSummary = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const map = new Map<string, { id: string; sessions: number; photos: number; videos: number; gifs: number; revenue: number; last: number }>();
+    for (const session of sessionsWithMedia) {
+      const created = new Date(session.createdAt);
+      if (dateFrom && created < new Date(`${dateFrom}T00:00:00`)) continue;
+      if (dateTo && created > new Date(`${dateTo}T23:59:59`)) continue;
+      if (q && !`${session.customerWhatsapp ?? ""} ${session.customerEmail ?? ""} ${session.id}`.toLowerCase().includes(q)) continue;
+      const id = session.kioskKeyId ?? "none";
+      const row = map.get(id) ?? { id, sessions: 0, photos: 0, videos: 0, gifs: 0, revenue: 0, last: 0 };
+      const assets = sessionAssets(session);
+      row.sessions += 1;
+      row.photos += assets.filter((a) => a.type === "Foto").length;
+      row.videos += assets.filter((a) => a.type === "Video" || a.type === "Stop Motion").length;
+      row.gifs += assets.filter((a) => a.type === "GIF").length;
+      if (session.paymentStatus === "success") row.revenue += Number(session.totalAmount ?? 0);
+      row.last = Math.max(row.last, created.getTime());
+      map.set(id, row);
+    }
+    return [...map.values()].sort((a, b) => b.sessions - a.sessions);
   }, [sessionsWithMedia, dateFrom, dateTo, query]);
 
-  const resetFilters = () => { setDateFrom(""); setDateTo(""); setQuery(""); };
-  const hasFilters = Boolean(dateFrom || dateTo || query);
+  const resetFilters = () => { setDateFrom(""); setDateTo(""); setQuery(""); setBoothFilter("all"); setTypeFilter("all"); };
+  const hasFilters = Boolean(dateFrom || dateTo || query || boothFilter !== "all" || typeFilter !== "all");
   const assetCount = filtered.reduce((sum, session) => sum + sessionAssets(session).length, 0);
 
   // Reset how many sessions are rendered whenever the filter changes, so
   // switching date range/search doesn't leave a huge visibleCount from a
   // previous wide search still in effect.
-  useEffect(() => { setVisibleCount(MEDIA_LIBRARY_PAGE_SIZE); }, [dateFrom, dateTo, query]);
+  useEffect(() => { setVisibleCount(MEDIA_LIBRARY_PAGE_SIZE); }, [dateFrom, dateTo, query, boothFilter, typeFilter, sortOrder]);
   const visibleSessions = filtered.slice(0, visibleCount);
   const openSession = openSessionId ? sessions.find((item) => item.id === openSessionId) ?? null : null;
 
@@ -373,21 +375,28 @@ function MediaLibrary({ sessions, metrics, downloadAsset, printAsset, downloadin
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-4">
-      <div className="grid shrink-0 grid-cols-3 gap-3">
-        {[["Foto", metrics.photos], ["Video", metrics.videos], ["GIF", metrics.gifs]].map(([label, value]) => (
-          <div key={String(label)} className="flex items-baseline justify-between gap-3 rounded-2xl border border-fg/10 bg-surface px-5 py-3 shadow-sm">
-            <span className="text-xs font-semibold uppercase tracking-[.14em] text-fg/45">{label}</span>
-            <span className="font-display text-2xl font-semibold">{String(value ?? 0)}</span>
+      {boothSummary.length > 0 && (
+        <section className="shrink-0">
+          <div className="flex gap-3 overflow-x-auto pb-1">
+            <button type="button" onClick={() => setBoothFilter("all")} className={`min-w-[150px] rounded-2xl border px-4 py-3 text-left transition ${boothFilter === "all" ? "border-accent bg-accent/10" : "border-fg/10 bg-surface hover:border-fg/30"}`}>
+              <p className="text-xs font-semibold uppercase tracking-[.12em] text-fg/45">Semua booth</p>
+              <p className="mt-1 font-display text-xl font-semibold">{boothSummary.reduce((n, b) => n + b.sessions, 0)} <span className="text-xs font-normal text-fg/45">sesi</span></p>
+            </button>
+            {boothSummary.map((booth) => (
+              <button key={booth.id} type="button" onClick={() => setBoothFilter(boothFilter === booth.id ? "all" : booth.id)} className={`min-w-[190px] rounded-2xl border px-4 py-3 text-left transition ${boothFilter === booth.id ? "border-accent bg-accent/10" : "border-fg/10 bg-surface hover:border-fg/30"}`}>
+                <p className="truncate text-sm font-semibold">{boothName(booth.id === "none" ? null : booth.id)}</p>
+                <p className="mt-1 font-display text-xl font-semibold">{booth.sessions} <span className="text-xs font-normal text-fg/45">sesi · {money(booth.revenue)}</span></p>
+                <p className="mt-0.5 text-[11px] text-fg/45">{booth.photos} foto · {booth.videos} video · {booth.gifs} GIF</p>
+                <p className="mt-0.5 text-[11px] text-fg/35">Terakhir {new Date(booth.last).toLocaleString("id-ID", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}</p>
+              </button>
+            ))}
           </div>
-        ))}
-      </div>
+        </section>
+      )}
 
       <section className={`${panel} shrink-0 !p-4`}>
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <p className="text-xs uppercase tracking-[.16em] text-accent">FILTER</p>
-            <h3 className="mt-1 font-display text-xl font-semibold">Cari sesi</h3>
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm font-semibold text-fg/70">Rentang cepat</p>
           <div className="flex flex-wrap gap-1.5">
             {[{ label: "Hari ini", days: 1 }, { label: "7 hari", days: 7 }, { label: "30 hari", days: 30 }, { label: "90 hari", days: 90 }].map((preset) => (
               <button key={preset.days} type="button" onClick={() => setQuickRange(preset.days)} className="rounded-lg border border-fg/15 px-3 py-1.5 text-xs text-fg/60 hover:border-accent hover:text-fg">
@@ -396,7 +405,7 @@ function MediaLibrary({ sessions, metrics, downloadAsset, printAsset, downloadin
             ))}
           </div>
         </div>
-        <div className="mt-4 flex flex-wrap items-end gap-3">
+        <div className="mt-3 flex flex-wrap items-end gap-3">
           <label className="text-xs text-fg/50">
             Dari tanggal
             <input type="date" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} className="mt-1 block rounded-xl border border-fg/15 bg-fg/5 px-3 py-2 text-sm text-fg outline-none focus:border-accent" />
@@ -408,6 +417,18 @@ function MediaLibrary({ sessions, metrics, downloadAsset, printAsset, downloadin
           <label className="min-w-[220px] flex-1 text-xs text-fg/50">
             Cari nomor WA / email / ID sesi
             <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="mis. 0812… atau nama@email.com" className="mt-1 block w-full rounded-xl border border-fg/15 bg-fg/5 px-3 py-2 text-sm text-fg outline-none focus:border-accent" />
+          </label>
+          <label className="text-xs text-fg/50">
+            Jenis file
+            <select value={typeFilter} onChange={(event) => setTypeFilter(event.target.value as typeof typeFilter)} className="mt-1 block rounded-xl border border-fg/15 bg-fg/5 px-3 py-2 text-sm text-fg outline-none focus:border-accent">
+              <option value="all">Semua</option><option value="Foto">Foto</option><option value="Video">Video</option><option value="GIF">GIF</option><option value="Stop Motion">Stop motion</option>
+            </select>
+          </label>
+          <label className="text-xs text-fg/50">
+            Urutkan
+            <select value={sortOrder} onChange={(event) => setSortOrder(event.target.value as typeof sortOrder)} className="mt-1 block rounded-xl border border-fg/15 bg-fg/5 px-3 py-2 text-sm text-fg outline-none focus:border-accent">
+              <option value="new">Terbaru</option><option value="old">Terlama</option><option value="assets">File terbanyak</option>
+            </select>
           </label>
           {hasFilters && (
             <button type="button" onClick={resetFilters} className="rounded-xl border border-fg/15 px-4 py-2 text-sm text-fg/60 hover:border-fg/35 hover:text-fg">
@@ -447,6 +468,7 @@ function MediaLibrary({ sessions, metrics, downloadAsset, printAsset, downloadin
               <div className="p-2.5">
                 <p className="truncate text-xs font-semibold">{new Date(session.createdAt).toLocaleString("id-ID", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}</p>
                 <p className="mt-0.5 truncate text-[11px] text-fg/45">{session.customerWhatsapp || session.customerEmail || `Sesi ${String(session.id).slice(0, 8)}`}</p>
+                <p className="mt-0.5 truncate text-[10px] font-semibold text-accent">{boothName(session.kioskKeyId)}</p>
               </div>
             </button>
           );
@@ -481,7 +503,7 @@ function MediaLibrary({ sessions, metrics, downloadAsset, printAsset, downloadin
               <div className="flex flex-wrap items-start justify-between gap-3 border-b border-fg/10 p-5">
                 <div>
                   <p className="text-sm font-semibold">{new Date(session.createdAt).toLocaleString("id-ID")}</p>
-                  <p className="mt-1 text-xs text-fg/40">Sesi {String(session.id).slice(0, 8)} · {session.paymentMethod ?? "belum dipilih"} · {money(Number(session.totalAmount ?? 0))}</p>
+                  <p className="mt-1 text-xs text-fg/40">{boothName(session.kioskKeyId)} · Sesi {String(session.id).slice(0, 8)} · {session.paymentMethod ?? "belum dipilih"} · {money(Number(session.totalAmount ?? 0))}</p>
                   <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-fg/55">
                     {session.customerWhatsapp && <span>📱 {session.customerWhatsapp}</span>}
                     {session.customerEmail && <span>✉️ {session.customerEmail}</span>}
@@ -533,11 +555,31 @@ function MediaLibrary({ sessions, metrics, downloadAsset, printAsset, downloadin
   );
 }
 
+function SubTabs<T extends string>({ label, items, value, onChange }: { label: string; items: readonly { id: T; label: string }[]; value: T; onChange: (id: T) => void }) {
+  return (
+    <nav className="flex shrink-0 gap-1 overflow-x-auto rounded-full border border-fg/10 bg-fg/[0.05] p-1" aria-label={label}>
+      {items.map((tab) => (
+        <button key={tab.id} type="button" onClick={() => onChange(tab.id)} aria-current={value === tab.id ? "page" : undefined} className={`flex-1 whitespace-nowrap rounded-full px-4 py-2 text-sm font-semibold transition ${value === tab.id ? "bg-accent text-white shadow-md shadow-accent/25" : "text-fg/55 hover:text-fg"}`}>{tab.label}</button>
+      ))}
+    </nav>
+  );
+}
+
+const CONTROL_VIEWS = [
+  { id: "style", label: "Tema & warna" },
+  { id: "design", label: "Desain layar" },
+  { id: "flow", label: "Urutan layar" },
+  { id: "gallery", label: "Galeri publik" },
+] as const;
+type ControlView = (typeof CONTROL_VIEWS)[number]["id"];
+const HOME_VIEWS = [{ id: "live", label: "Monitor booth" }, { id: "stats", label: "Statistik" }] as const;
+type HomeView = (typeof HOME_VIEWS)[number]["id"];
+
 const KIOSK_SUBTABS = [
-  { id: "keys", label: "API Key" },
+  { id: "keys", label: "Booth & Key" },
   { id: "camera", label: "Kamera" },
   { id: "printer", label: "Printer" },
-  { id: "access", label: "Akses operator" },
+  { id: "access", label: "Operator & Offline" },
 ] as const;
 type KioskSubtab = (typeof KIOSK_SUBTABS)[number]["id"];
 
@@ -548,8 +590,16 @@ const FINANCE_SUBTABS = [
   { id: "gateway", label: "Pembayaran" },
   { id: "promo", label: "Voucher & Promosi" },
   { id: "withdraw", label: "Saldo & Penarikan" },
+  { id: "share", label: "Bagi Hasil" },
 ] as const;
 type FinanceSubtab = (typeof FINANCE_SUBTABS)[number]["id"];
+// Seven pages, four topics: what came in, what is sold, how it is paid and withdrawn, and who it is shared with.
+const FINANCE_GROUPS: { id: string; label: string; items: { id: FinanceSubtab; label: string }[] }[] = [
+  { id: "income", label: "Penghasilan", items: [{ id: "income", label: "Ringkasan harian" }, { id: "transactions", label: "Semua transaksi" }] },
+  { id: "sell", label: "Paket & Promo", items: [{ id: "packages", label: "Harga & paket" }, { id: "promo", label: "Voucher & diskon" }] },
+  { id: "pay", label: "Pembayaran & Saldo", items: [{ id: "gateway", label: "Metode pembayaran" }, { id: "withdraw", label: "Saldo & penarikan" }] },
+  { id: "share", label: "Bagi Hasil", items: [{ id: "share", label: "Bagi hasil" }] },
+];
 
 // Version + update status used to live buried inside Kiosk -> API Key — an
 // odd spot to look for "is this app up to date" (that page is about managing
@@ -646,13 +696,26 @@ function AppVersionFooter() {
 
 export default function AdminDashboard() {
   // Remembered for this window, so coming back from the full-screen designer (which lives on its own page) lands on the same menu.
+  const [controlView, setControlView] = useState<ControlView>("style");
+  const [homeView, setHomeView] = useState<HomeView>("live");
   const [section, setSectionState] = useState<Section>(() => {
     try {
-      const saved = sessionStorage.getItem("studiodo-admin-section") as Section | null;
-      return saved && sections.some((item) => item.id === saved) ? saved : "monitor";
+      const saved = sessionStorage.getItem("studiodo-admin-section");
+      if (saved && saved in LEGACY_SECTIONS) return LEGACY_SECTIONS[saved as LegacySection][0];
+      return saved && sections.some((item) => item.id === saved) ? (saved as Section) : "monitor";
     } catch { return "monitor"; }
   });
-  const setSection = (next: Section) => { setSectionState(next); try { sessionStorage.setItem("studiodo-admin-section", next); } catch { /* not remembered */ } };
+  // Also accepts the ids of menus that were folded into another one, and opens the right tab there.
+  const setSection = (next: Section | LegacySection) => {
+    let target: Section;
+    if (next in LEGACY_SECTIONS) {
+      const [parent, view] = LEGACY_SECTIONS[next as LegacySection];
+      target = parent;
+      if (parent === "control") setControlView(view as ControlView); else setHomeView(view as HomeView);
+    } else target = next as Section;
+    setSectionState(target);
+    try { sessionStorage.setItem("studiodo-admin-section", target); } catch { /* not remembered */ }
+  };
   const [kioskSubtab, setKioskSubtab] = useState<KioskSubtab>("keys");
   const [financeSubtab, setFinanceSubtab] = useState<FinanceSubtab>("income");
   // "Show me the transactions behind this day": carries the date range from the income screen to the history.
@@ -830,7 +893,7 @@ export default function AdminDashboard() {
 
   const currentSection = sections.find((item) => item.id === section)!;
   // Database-style sections fill the screen and scroll inside their own panel instead of making the whole page long.
-  const fitSection = section === "media" || section === "crm" || section === "finance" || section === "cashier" || section === "kiosk" || section === "control" || section === "advance" || section === "traffic";
+  const fitSection = section !== "events";
   const navButton = (item: (typeof sections)[number]) => (
     <button
       key={item.id}
@@ -858,38 +921,35 @@ export default function AdminDashboard() {
           {sectionGroups.map((group) => (
             <div key={group}>
               <p className="mb-1.5 px-3 text-[10px] font-semibold uppercase tracking-[.16em] text-fg/35">{group}</p>
-              <div className="space-y-0.5">{sections.filter((item) => item.group === group).map(navButton)}</div>
+              <div className="space-y-0.5">
+                {sections.filter((item) => item.group === group).map(navButton)}
+                {group === "Tampilan" && (
+                  <Link href="/admin/frames" className="group flex w-full items-center gap-3 rounded-[14px] px-3 py-2.5 text-left text-sm font-medium text-fg/60 transition hover:bg-fg/[0.06] hover:text-fg"><Icon name="frame" className="h-[18px] w-[18px] shrink-0" />Frame &amp; Stiker</Link>
+                )}
+              </div>
             </div>
           ))}
-          <div>
-            <p className="mb-1.5 px-3 text-[10px] font-semibold uppercase tracking-[.16em] text-fg/35">Konten</p>
-            <Link href="/admin/frames" className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-fg/60 transition hover:bg-fg/[0.06] hover:text-fg"><Icon name="frame" className="h-[18px] w-[18px] shrink-0" />Kelola Frame</Link>
-            <Link href="/admin/custom-frames" className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-fg/60 transition hover:bg-fg/[0.06] hover:text-fg"><Icon name="ticket" className="h-[18px] w-[18px] shrink-0" />Frame Pelanggan</Link>
-          </div>
         </nav>
         <div className="mt-auto space-y-2 pt-6">
-          <div className="flex items-center justify-between gap-2 px-1"><span className="text-[10px] font-semibold uppercase tracking-[.16em] text-fg/35">Tampilan</span><AdminThemeToggle /></div>
-          <AdminKeyboardToggle showLabel />
+          {!isViewOnlyAdmin() && <button type="button" onClick={() => setPhoneOpen(true)} data-tour="phone" className="flex w-full items-center justify-center gap-2 rounded-xl border border-accent/30 bg-accent/[0.07] px-3 py-2.5 text-sm font-semibold text-accent transition hover:bg-accent/15"><Icon name="phone" className="h-4 w-4" />Pantau di HP</button>}
           {window.studiodo && <Link href="/" className="flex items-center justify-center gap-2 rounded-xl border border-fg/10 px-3 py-2.5 text-sm font-medium text-fg/60 transition hover:border-accent/40 hover:text-fg"><Icon name="arrow-left" className="h-4 w-4" />Kembali ke Kiosk</Link>}
-          {window.studiodo && !isViewOnlyAdmin() && <button type="button" onClick={async () => { if (!window.confirm("Keluar dari akun pemilik di komputer ini dan buka layar masuk kasir?")) return; await logout(); window.location.hash = "#/kasir"; }} className="flex items-center justify-center gap-2 rounded-xl border border-fg/10 px-3 py-2.5 text-sm font-medium text-fg/60 transition hover:border-accent/40 hover:text-fg"><Icon name="users" className="h-4 w-4" />Serahkan ke kasir</button>}
-          {!isViewOnlyAdmin() && <button type="button" onClick={() => setPhoneOpen(true)} data-tour="phone" className="flex w-full items-center justify-center gap-2 rounded-xl border border-fg/10 px-3 py-2.5 text-sm font-medium text-fg/60 transition hover:border-accent/40 hover:text-fg"><Icon name="phone" className="h-4 w-4" />Luncurkan di HP</button>}
-          <button type="button" onClick={() => setTour({ mode: "replay", steps: TOUR_STEPS })} className="flex w-full items-center justify-center gap-2 rounded-xl border border-fg/10 px-3 py-2.5 text-sm font-medium text-fg/60 transition hover:border-accent/40 hover:text-fg"><Icon name="sparkles" className="h-4 w-4" />Tur aplikasi</button>
-          <button type="button" onClick={logout} className="flex w-full items-center justify-center gap-2 rounded-xl border border-fg/10 px-3 py-2.5 text-sm font-medium text-fg/60 transition hover:border-red-400/50 hover:text-red-500"><Icon name="logout" className="h-4 w-4" />Logout</button>
           <KioskWindowToggle />
-          {window.studiodo?.restartApp && (
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => { if (window.confirm("Restart aplikasi STUDIODO? Kiosk & admin akan ditutup lalu dibuka lagi.")) void window.studiodo!.restartApp(); }}
-                className="flex items-center justify-center gap-1.5 rounded-xl border border-fg/10 px-2 py-2.5 text-xs font-medium text-fg/60 transition hover:border-accent/50 hover:text-fg"
-              ><Icon name="refresh" className="h-4 w-4" />Restart</button>
-              <button
-                type="button"
-                onClick={() => { if (window.confirm("Tutup aplikasi STUDIODO sepenuhnya? Kiosk akan berhenti sampai aplikasi dibuka lagi.")) void window.studiodo!.quitApp(); }}
-                className="flex items-center justify-center gap-1.5 rounded-xl border border-red-400/30 px-2 py-2.5 text-xs font-medium text-red-500/80 transition hover:bg-red-500/10 hover:text-red-500"
-              ><Icon name="power" className="h-4 w-4" />Tutup</button>
+          <details className="group rounded-xl border border-fg/10 [&_summary::-webkit-details-marker]:hidden">
+            <summary className="flex cursor-pointer list-none items-center justify-between px-3 py-2.5 text-sm font-medium text-fg/60 hover:text-fg"><span>Lainnya</span><span aria-hidden className="text-xs transition group-open:rotate-180">▾</span></summary>
+            <div className="space-y-2 border-t border-fg/10 p-2">
+              <div className="flex items-center justify-between gap-2 px-1"><span className="text-[10px] font-semibold uppercase tracking-[.16em] text-fg/35">Tampilan</span><AdminThemeToggle /></div>
+              <AdminKeyboardToggle showLabel />
+              {window.studiodo && !isViewOnlyAdmin() && <button type="button" onClick={async () => { if (!window.confirm("Keluar dari akun pemilik di komputer ini dan buka layar masuk kasir?")) return; await logout(); window.location.hash = "#/kasir"; }} className="flex w-full items-center justify-center gap-2 rounded-xl border border-fg/10 px-3 py-2 text-sm font-medium text-fg/60 transition hover:border-accent/40 hover:text-fg"><Icon name="users" className="h-4 w-4" />Serahkan ke kasir</button>}
+              <button type="button" onClick={() => setTour({ mode: "replay", steps: TOUR_STEPS })} className="flex w-full items-center justify-center gap-2 rounded-xl border border-fg/10 px-3 py-2 text-sm font-medium text-fg/60 transition hover:border-accent/40 hover:text-fg"><Icon name="sparkles" className="h-4 w-4" />Tur aplikasi</button>
+              {window.studiodo?.restartApp && (
+                <div className="grid grid-cols-2 gap-2">
+                  <button type="button" onClick={() => { if (window.confirm("Restart aplikasi STUDIODO? Kiosk & admin akan ditutup lalu dibuka lagi.")) void window.studiodo!.restartApp(); }} className="flex items-center justify-center gap-1.5 rounded-xl border border-fg/10 px-2 py-2 text-xs font-medium text-fg/60 transition hover:border-accent/50 hover:text-fg"><Icon name="refresh" className="h-4 w-4" />Restart</button>
+                  <button type="button" onClick={() => { if (window.confirm("Tutup aplikasi STUDIODO sepenuhnya? Kiosk akan berhenti sampai aplikasi dibuka lagi.")) void window.studiodo!.quitApp(); }} className="flex items-center justify-center gap-1.5 rounded-xl border border-red-400/30 px-2 py-2 text-xs font-medium text-red-500/80 transition hover:bg-red-500/10 hover:text-red-500"><Icon name="power" className="h-4 w-4" />Tutup</button>
+                </div>
+              )}
             </div>
-          )}
+          </details>
+          <button type="button" onClick={logout} className="flex w-full items-center justify-center gap-2 rounded-xl border border-fg/10 px-3 py-2.5 text-sm font-medium text-fg/60 transition hover:border-red-400/50 hover:text-red-500"><Icon name="logout" className="h-4 w-4" />Logout</button>
           <AppVersionFooter />
         </div>
       </aside>
@@ -925,15 +985,30 @@ export default function AdminDashboard() {
           {initialLoading ? <OverviewSkeleton /> : (
             <div className={`view-in ${fitSection ? "min-h-0 flex-1" : ""}`} key={section}>
           {section === "monitor" && (
-            <>
-              <SetupGuideCard onOpenKeys={() => { setSection("kiosk"); setKioskSubtab("keys"); }} />
-              <ReadinessCard onGo={goToReadinessTarget} />
-              <LiveMonitorPanel />
-            </>
+            <div className="flex h-full min-h-0 flex-col gap-3">
+              <SubTabs label="Beranda" items={HOME_VIEWS} value={homeView} onChange={setHomeView} />
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-3">
+                {homeView === "live" ? (
+                  <>
+                    <SetupGuideCard onOpenKeys={() => { setSection("kiosk"); setKioskSubtab("keys"); }} />
+                    <ReadinessCard onGo={goToReadinessTarget} />
+                    <LiveMonitorPanel />
+                  </>
+                ) : <TrafficMonitor sessions={sessions} traffic={overview.traffic} metrics={metrics} />}
+              </div>
+            </div>
           )}
-          {section === "control" && <AdminPlaceholder onOpenAdvance={() => setSection("advance")} />}
-          {section === "advance" && <AdvanceKiosk onGoto={(target) => setSection(target)} />}
-          {section === "gallery" && <GalleryProfile />}
+          {section === "control" && (
+            <div className="flex h-full min-h-0 flex-col gap-3">
+              <SubTabs label="Tampilan kiosk" items={CONTROL_VIEWS} value={controlView} onChange={setControlView} />
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-3">
+                {controlView === "style" && <AdminPlaceholder onOpenAdvance={() => setControlView("design")} />}
+                {controlView === "design" && <AdvanceKiosk />}
+                {controlView === "flow" && <KioskFlowSettings />}
+                {controlView === "gallery" && <GalleryProfile />}
+              </div>
+            </div>
+          )}
           {section === "kiosk" && (
             <div className="flex h-full min-h-0 flex-col gap-3">
               <nav className="flex shrink-0 gap-1 rounded-full border border-fg/10 bg-fg/[0.05] p-1" aria-label="Kategori pengaturan kiosk">
@@ -956,23 +1031,29 @@ export default function AdminDashboard() {
               </div>
             </div>
           )}
-          {section === "flow" && <KioskFlowSettings />}
           {section === "events" && <EventManager />}
           {section === "cashier" && <CashierPanel api={ownerApi} role="owner" />}
           {section === "finance" && (
             <div className="flex h-full min-h-0 flex-col gap-3">
-              <nav className="flex shrink-0 gap-1 overflow-x-auto rounded-full border border-fg/10 bg-fg/[0.05] p-1" aria-label="Kategori finance">
-                {FINANCE_SUBTABS.map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => { setHistoryRange(null); setFinanceSubtab(tab.id); }}
-                    className={`flex-1 whitespace-nowrap rounded-full px-4 py-2 text-sm font-semibold transition ${financeSubtab === tab.id ? "bg-accent text-white shadow-md shadow-accent/25" : "text-fg/55 hover:text-fg"}`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </nav>
+              {(() => {
+                const group = FINANCE_GROUPS.find((g) => g.items.some((item) => item.id === financeSubtab)) ?? FINANCE_GROUPS[0];
+                return (
+                  <>
+                    <nav className="flex shrink-0 gap-1 overflow-x-auto rounded-full border border-fg/10 bg-fg/[0.05] p-1" aria-label="Kategori finance">
+                      {FINANCE_GROUPS.map((g) => (
+                        <button key={g.id} type="button" onClick={() => { setHistoryRange(null); setFinanceSubtab(g.items[0].id); }} aria-current={group.id === g.id ? "page" : undefined} className={`flex-1 whitespace-nowrap rounded-full px-4 py-2 text-sm font-semibold transition ${group.id === g.id ? "bg-accent text-white shadow-md shadow-accent/25" : "text-fg/55 hover:text-fg"}`}>{g.label}</button>
+                      ))}
+                    </nav>
+                    {group.items.length > 1 && (
+                      <div className="flex shrink-0 gap-2" role="tablist" aria-label={group.label}>
+                        {group.items.map((item) => (
+                          <button key={item.id} type="button" role="tab" aria-selected={financeSubtab === item.id} onClick={() => { setHistoryRange(null); setFinanceSubtab(item.id); }} className={`rounded-full border px-4 py-1.5 text-sm font-medium transition ${financeSubtab === item.id ? "border-fg bg-fg text-canvas" : "border-fg/15 text-fg/60 hover:border-fg/35 hover:text-fg"}`}>{item.label}</button>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
               <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-3">
                 {financeSubtab === "income" && <DailyIncomePanel api={ownerApi} onOpenTransactions={(range) => { setHistoryRange(range); setFinanceSubtab("transactions"); }} />}
                 {financeSubtab === "transactions" && <TransactionHistory key={historyRange ? `${historyRange.from}:${historyRange.to}` : "all"} api={ownerApi} role="owner" initialDate={historyRange} />}
@@ -980,17 +1061,18 @@ export default function AdminDashboard() {
                   <div className="space-y-3">
                     <BoothPricePanel onSaved={() => setPackagesVersion((v) => v + 1)} />
                     <PaymentSettings key={packagesVersion} view="packages" />
+                    <AdditionalPrintCard />
                   </div>
                 )}
                 {financeSubtab === "gateway" && <PaymentSettings view="gateway" />}
                 {financeSubtab === "promo" && <VoucherManagement />}
                 {financeSubtab === "withdraw" && <WithdrawalPanel />}
+                {financeSubtab === "share" && <RevenueSharePanel api={ownerApi} />}
               </div>
             </div>
           )}
           {section === "crm" && <CrmPanel />}
-          {section === "traffic" && <TrafficMonitor sessions={sessions} traffic={overview.traffic} metrics={metrics} />}
-          {section === "media" && <MediaLibrary sessions={sessions} metrics={metrics} downloadAsset={downloadAsset} printAsset={printAsset} downloadingKeys={downloadingKeys} />}
+          {section === "media" && <MediaLibrary sessions={sessions} downloadAsset={downloadAsset} printAsset={printAsset} downloadingKeys={downloadingKeys} />}
             </div>
           )}
         </div>

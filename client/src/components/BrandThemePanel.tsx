@@ -276,7 +276,7 @@ export default function BrandThemePanel({ onPreview }: { onPreview: (stage: Prev
           </label>
         }
       >
-        {fonts.length === 0 && <p className="text-sm text-fg/45">Belum ada font sendiri. Font yang dipakai mengikuti pilihan di tab Warna & font.</p>}
+        {fonts.length === 0 && <p className="text-sm text-fg/45">Belum ada font sendiri. Font yang dipakai mengikuti pilihan Huruf di atas.</p>}
         {fonts.map((font) => (
           <div key={font.id} className="rounded-2xl border border-fg/10 p-3.5">
             {/* Registers the font for this sample even while it is not chosen for the kiosk yet. */}
@@ -296,7 +296,7 @@ export default function BrandThemePanel({ onPreview }: { onPreview: (stage: Prev
         ))}
       </Card>
 
-      <Card title="Latar layar" description="Satu latar untuk semua layar, atau beda tiap layar. Cover di tab Layar awal tetap tampil di atas latar layar awal.">
+      <Card title="Latar layar" description="Satu latar untuk semua layar, atau beda tiap layar. Cover di tab Identitas & layar awal tetap tampil di atas latar layar awal.">
         <label className="block">
           <span className="text-sm font-medium text-fg/70">Layar yang diatur</span>
           <select

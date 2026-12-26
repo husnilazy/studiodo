@@ -536,7 +536,7 @@ export default function PaymentSettings({ view = "all" }: { view?: "all" | "pack
             <ul className="mt-2 list-disc space-y-1 pl-5 text-fg/65">
               <li>Setiap pembayaran QRIS yang berhasil otomatis menjadi saldo kamu (setelah dipotong biaya {paymentStatus.platform?.feePercent ?? 0.7}%).</li>
               <li>Dana ditahan {paymentStatus.platform?.holdDays ?? 0} hari sebelum bisa ditarik; penarikan minimal Rp {(paymentStatus.platform?.minWithdrawal ?? 50000).toLocaleString("id-ID")}.</li>
-              <li>Lihat saldo dan ajukan penarikan di tab <strong>Saldo &amp; Penarikan</strong>.</li>
+              <li>Lihat saldo dan ajukan penarikan di <strong>Pembayaran &amp; Saldo → Saldo &amp; penarikan</strong>.</li>
               <li>Akun Xendit/DOKU milikmu sendiri <strong>tidak dipakai</strong> selama pilihan ini aktif. Pembayaran tunai dan voucher tidak terpengaruh.</li>
             </ul>
           </div>

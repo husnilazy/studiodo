@@ -26,6 +26,8 @@ contextBridge.exposeInMainWorld("studiodo", {
   printerConnections: () => ipcRenderer.invoke("print:connections"),
   probePrinterHost: (host) => ipcRenderer.invoke("print:probeHost", host),
   openPrinterSettings: () => ipcRenderer.invoke("print:openSystemSettings"),
+  readBorderless: (payload) => ipcRenderer.invoke("print:readBorderless", payload),
+  applyBorderless: (payload) => ipcRenderer.invoke("print:applyBorderless", payload),
   waitPrintDone: (payload) => ipcRenderer.invoke("print:waitDone", payload),
   printImage: (payload) => ipcRenderer.invoke("print:image", payload),
   fetchImage: (payload) => ipcRenderer.invoke("print:fetchImage", payload),

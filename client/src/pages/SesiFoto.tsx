@@ -63,6 +63,7 @@ const GIF_FRAME_DELAY_MS = 125; // GIF frame spacing (~8 fps)
 const GIF_MAX_FRAMES = 56; // long segments get a wider spacing instead of a bigger file
 const RAW_RECORD_WIDTH = 640; // the continuous live-view take is recorded this wide (slots are ~300 px, so this is plenty and far cheaper to encode/decode)
 const RAW_RECORD_BITRATE = 2_000_000;
+const WHOLE_TAKE_WIDTH = 1280; // no-frame sessions: the recording itself is the video, so it is recorded at HD
 const SEGMENT_MAX_MS = CLIP_MAX_PRE_MS; // footage before the shot, at most
 const SEGMENT_TAIL_MS = CLIP_TAIL_MS;
 const VIDEO_MIN_MS = 8_000; // a short take is played twice so the video does not feel like a blink
@@ -875,8 +876,10 @@ export default function SesiFoto() {
   const startSessionRecording = () => {
     if (sessionRecRef.current || typeof MediaRecorder === "undefined" || (!selectedPackage?.hasVideo && !selectedPackage?.hasGif)) return;
     if (skipCombineRef.current || retakeTargetRef.current !== null) return;
-    // No frame means nothing to compose into: those sessions keep the old per-shot clips.
-    if (!template?.slots?.length || typeof HTMLCanvasElement.prototype.captureStream !== "function") return;
+    if (typeof HTMLCanvasElement.prototype.captureStream !== "function") return;
+    // No frame means nothing to compose into: the whole take of the live view IS the video (HD, mirrored/filtered like the screen).
+    const wholeTake = !template?.slots?.length;
+    if (wholeTake && !selectedPackage?.hasVideo) return;
     const isTether = cameraMode === "tether";
     if (isTether && !liveViewUrl) return;
     const cleanups: (() => void)[] = [];
@@ -901,7 +904,7 @@ export default function SesiFoto() {
     const source = (): CanvasImageSource | null => (isTether ? tetherFrame : videoRef.current && videoRef.current.videoWidth ? videoRef.current : null);
 
     const aspect = liveAspect && liveAspect > 0.3 && liveAspect < 3.5 ? liveAspect : 16 / 9;
-    const rawW = RAW_RECORD_WIDTH;
+    const rawW = wholeTake ? WHOLE_TAKE_WIDTH : RAW_RECORD_WIDTH;
     const rawH = Math.max(2, Math.round(rawW / aspect) & ~1);
     const canvas = document.createElement("canvas");
     canvas.width = rawW;
@@ -910,13 +913,21 @@ export default function SesiFoto() {
     if (!ctx) { stopDrawing(); return; }
     const timer = window.setInterval(() => {
       const frame = source();
-      if (frame) ctx.drawImage(frame, 0, 0, rawW, rawH);
+      if (!frame) return;
+      if (wholeTake) {
+        const live = useKioskSession.getState();
+        ctx.save();
+        ctx.filter = FILTER_CSS[live.filter] ?? "none";
+        if (live.mirrorLiveView) { ctx.translate(rawW, 0); ctx.scale(-1, 1); }
+        ctx.drawImage(frame, 0, 0, rawW, rawH);
+        ctx.restore();
+      } else ctx.drawImage(frame, 0, 0, rawW, rawH);
     }, 33);
     cleanups.push(() => window.clearInterval(timer));
 
     try {
       const mimeType = pickVideoMime();
-      const recorder = new MediaRecorder(canvas.captureStream(30), { mimeType, videoBitsPerSecond: RAW_RECORD_BITRATE });
+      const recorder = new MediaRecorder(canvas.captureStream(30), { mimeType, videoBitsPerSecond: wholeTake ? SESSION_VIDEO_BITRATE : RAW_RECORD_BITRATE });
       const chunks: Blob[] = [];
       recorder.ondataavailable = (event) => { if (event.data.size > 0) chunks.push(event.data); };
       const done = new Promise<Blob | null>((resolve) => {
@@ -1102,12 +1113,15 @@ export default function SesiFoto() {
       let sessionVideoBlob: Blob | null = null;
       let sessionGifBlob: Blob | null = null;
       let composeProblem = rawSession && rawSession.size > 0 ? "" : frameSlots.length ? "rekaman live view kosong" : "sesi tanpa frame";
-      if (rawSession && rawSession.size > 0) {
+      if (rawSession && rawSession.size > 0 && !frameSlots.length) {
+        // No frame: the whole live-view take is already the finished video.
+        if (selectedPackage.hasVideo) sessionVideoBlob = rawSession;
+      } else if (rawSession && rawSession.size > 0) {
         setSavingStage("Menyusun video ke dalam frame…");
         await yieldToUi();
         try {
           const composed = await composeSimultaneous(rawSession, Boolean(selectedPackage.hasGif));
-          if (selectedPackage.hasVideo && composed.video && composed.video.size > 0) sessionVideoBlob = composed.video;
+          if (selectedPackage.hasVideo) sessionVideoBlob = composed.video && composed.video.size > 0 ? composed.video : rawSession;
           if (selectedPackage.hasGif && composed.gifFrames.length > 1) {
             setSavingStage("Membuat GIF…");
             await yieldToUi();
@@ -1115,6 +1129,8 @@ export default function SesiFoto() {
           }
         } catch (error) {
           composeProblem = `gagal menyusun: ${error instanceof Error ? error.message : String(error)}`;
+          // Composing failed but the live-view take exists: better a plain video of the session than a slideshow of stills.
+          if (selectedPackage.hasVideo && !sessionVideoBlob) sessionVideoBlob = rawSession;
           console.error("Gagal menyusun video sesi", error);
         }
       }

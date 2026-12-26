@@ -55,11 +55,10 @@ export default function WithdrawalPanel() {
   if (balance.settlement !== "platform") {
     return (
       <section className={panel}>
-        <p className="text-xs uppercase tracking-[.16em] text-accent">PENARIKAN QRIS</p>
-        <h3 className="mt-2 font-display text-2xl font-semibold">Pembayaran QRIS langsung ke rekening kamu</h3>
+        <p className="text-xs uppercase tracking-[.16em] text-accent">SALDO QRIS</p>
+        <h3 className="mt-2 font-display text-2xl font-semibold">Tidak ada saldo yang perlu ditarik</h3>
         <p className="mt-2 max-w-2xl text-sm leading-relaxed text-fg/60">
-          Akun kamu memakai Xendit milikmu sendiri (diatur di <strong>Paket &amp; QRIS</strong>), jadi uang QRIS masuk langsung ke saldo Xendit kamu — tidak ada saldo yang perlu ditarik di sini.
-          Kalau kamu ingin STUDIODO yang menampung pembayaran QRIS (tanpa perlu akun pembayaran sendiri) lalu kamu tarik ke rekening kapan saja, hubungi admin STUDIODO untuk mengaktifkannya.
+          QRIS kiosk kamu masuk langsung ke akun Xendit atau DOKU milikmu, jadi uangnya dicairkan lewat gateway itu. Halaman ini hanya dipakai kalau uang QRIS ditampung akun STUDIODO. Untuk mengubahnya, buka <strong>Pembayaran &amp; Saldo → Metode pembayaran</strong> lalu pilih "Akun STUDIODO".
         </p>
       </section>
     );

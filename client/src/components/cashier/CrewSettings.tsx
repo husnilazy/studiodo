@@ -46,7 +46,7 @@ export default function CrewSettings({ api, booths, hasPin, onPinSaved }: { api:
       <section className={panel}>
         <h3 className="font-display text-lg font-semibold">Akun kasir / crew</h3>
         <p className="mt-1 text-sm text-fg/55">Setiap crew masuk dengan akunnya sendiri lewat “Masuk sebagai kasir” di layar login. Mereka hanya bisa memakai Kasir dan melihat transaksi booth tempatnya bertugas.</p>
-        <p className="mt-2 rounded-xl border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-600">Aplikasi ini mengingat login pemilik. Di komputer yang dipakai crew, keluar dulu dari akun pemilik (tombol “Serahkan ke kasir” di menu samping).</p>
+        <p className="mt-2 rounded-xl border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-600">Aplikasi ini mengingat login pemilik. Di komputer yang dipakai crew, keluar dulu dari akun pemilik (menu samping → Lainnya → “Serahkan ke kasir”).</p>
         {error && <div className="mt-3"><ErrorNote message={error} onRetry={load} /></div>}
         <ul className="mt-3 space-y-2">
           {crew?.map((c) => (

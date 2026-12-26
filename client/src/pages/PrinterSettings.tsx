@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { api } from "@/lib/api";
 import { useBoothConfig, type BoothConfig } from "@/lib/boothConfigStore";
 import { inputClass, sectionClass } from "@/lib/adminUi";
 import { pushToast } from "@/lib/toastStore";
@@ -10,9 +9,8 @@ import PaperSizePicker from "@/components/PaperSizePicker";
 import PrinterConnectionPanel, { usePrinterConnections } from "@/components/PrinterConnectionPanel";
 import { CONNECTION_LABEL } from "@/lib/printerConnection";
 
-type PrinterDraft = Pick<BoothConfig, "offlineModeEnabled" | "autoPrintEnabled" | "printerName" | "printCopies" | "printPaperSize" | "printFit" | "printMarginMm" | "printTwoUp">;
+type PrinterDraft = Pick<BoothConfig, "autoPrintEnabled" | "printerName" | "printCopies" | "printPaperSize" | "printFit" | "printMarginMm" | "printTwoUp">;
 const pickDraft = (config: BoothConfig): PrinterDraft => ({
-  offlineModeEnabled: config.offlineModeEnabled,
   autoPrintEnabled: config.autoPrintEnabled,
   printerName: config.printerName,
   printCopies: config.printCopies,
@@ -38,7 +36,7 @@ export default function PrinterSettings() {
   const set = <K extends keyof PrinterDraft>(key: K, value: PrinterDraft[K]) => setDraft((current) => ({ ...current, [key]: value }));
   const dirty = (Object.keys(draft) as (keyof PrinterDraft)[]).some((key) => draft[key] !== config[key]);
   const [saving, setSaving] = useState(false);
-  const [tab, setTab] = useState<"print" | "extra" | "guide">("print");
+  const [tab, setTab] = useState<"print" | "guide">("print");
 
   const save = () => {
     setSaving(true);
@@ -52,8 +50,6 @@ export default function PrinterSettings() {
   const [printersError, setPrintersError] = useState<string | null>(null);
   const [testPrintStatus, setTestPrintStatus] = useState<"idle" | "printing" | "ok" | "error">("idle");
   const [testPrintError, setTestPrintError] = useState<string | null>(null);
-  const [additionalPrintSaved, setAdditionalPrintSaved] = useState(false);
-  const [additionalPrintConfig, setAdditionalPrintConfig] = useState({ enabled: true, label: "Tambah print 4R", price: 15000, max: 5 });
 
   const { connections, loading: connectionsLoading, reload: reloadConnections } = usePrinterConnections();
   const reloadPrinters = () => {
@@ -83,10 +79,6 @@ export default function PrinterSettings() {
       else setPrintersError(result.error ?? "Gagal membaca daftar printer");
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  useEffect(() => {
-    api.getPrintingConfig().then((result) => { if (result) setAdditionalPrintConfig(result); }).catch((error) => console.error("Gagal memuat konfigurasi print tambahan", error));
   }, []);
 
   const runTestPrint = async () => {
@@ -120,16 +112,34 @@ export default function PrinterSettings() {
     }
   };
 
-  const saveAdditionalPrintConfig = async () => {
-    try {
-      const savedConfig = await api.updatePrintingConfig(additionalPrintConfig);
-      if (savedConfig) setAdditionalPrintConfig(savedConfig);
-      setAdditionalPrintSaved(true);
-      pushToast({ type: "success", title: "Additional print tersimpan" });
-      window.setTimeout(() => setAdditionalPrintSaved(false), 1800);
-    } catch (error) {
-      pushToast({ type: "error", title: "Gagal menyimpan additional print", sub: error instanceof Error ? error.message : undefined });
-    }
+  const [borderlessBusy, setBorderlessBusy] = useState(false);
+  const [borderlessLevel, setBorderlessLevel] = useState<"1" | "2" | "3">("2");
+  const [borderlessInfo, setBorderlessInfo] = useState<{ borderless?: string | null; paper?: string; paperType?: string; extension?: string | null; hasExtension?: boolean } | null>(null);
+  const [borderlessMsg, setBorderlessMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const borderlessPrinter = draft.printerName ?? printers.find((printer) => printer.isDefault)?.name ?? "";
+
+  const checkBorderless = async () => {
+    if (!window.studiodo?.readBorderless || !borderlessPrinter) { setBorderlessMsg({ ok: false, text: "Pilih printer dulu." }); return; }
+    setBorderlessBusy(true);
+    setBorderlessMsg(null);
+    const result = await window.studiodo.readBorderless({ printerName: borderlessPrinter });
+    setBorderlessBusy(false);
+    if (!result.ok) { setBorderlessInfo(null); setBorderlessMsg({ ok: false, text: result.error ?? "Gagal membaca setelan driver" }); return; }
+    setBorderlessInfo(result);
+    const good = result.borderless === "psk:Borderless" && /4\s*"?\s*x\s*6|10\s*x\s*15/i.test(result.paper ?? "") && !/plain|biasa/i.test(result.paperType ?? "");
+    setBorderlessMsg(good ? { ok: true, text: "Setelan driver sudah benar untuk cetak tanpa border." } : { ok: false, text: "Setelan driver belum tanpa border (lihat nilai kuning). Klik \"Setel 4x6 tanpa border\"." });
+  };
+
+  const applyBorderlessSetup = async () => {
+    if (!window.studiodo?.applyBorderless || !borderlessPrinter) { setBorderlessMsg({ ok: false, text: "Pilih printer dulu." }); return; }
+    setBorderlessBusy(true);
+    setBorderlessMsg(null);
+    const result = await window.studiodo.applyBorderless({ printerName: borderlessPrinter, level: borderlessLevel });
+    setBorderlessBusy(false);
+    if (!result.ok) { setBorderlessMsg({ ok: false, text: result.error ?? "Gagal menyetel driver" }); return; }
+    pushToast({ type: "success", title: "Driver printer disetel", sub: "4x6 in, tanpa border. Isi kertas foto lalu coba Test print." });
+    await checkBorderless();
+    setBorderlessMsg({ ok: true, text: "Tersimpan. Isi kertas foto (sisi mengkilap menghadap bawah) lalu klik Test print." });
   };
 
   const connectionSuffix = (name: string) => {
@@ -153,6 +163,10 @@ export default function PrinterSettings() {
       steps: ["Pasang driver HiTi dan pastikan cartridge pita serta kertas satu set sesuai ukuran (4x6 in).", "Printing preferences: pilih ukuran 4x6 in dan arah Portrait. Matikan scaling bila ada.", "Jika hasil terpotong sedikit di tepi, ganti Fit ke Utuh atau beri margin 1-2 mm.", "Jalankan Test print sebelum event dan cek kertas tidak macet."],
     },
     {
+      name: "Canon PIXMA (inkjet)", models: "G2030, G2730, G3000-seri, G1010 (seri G / PIXMA)", preset: { printPaperSize: "4r", printFit: "cover", printMarginMm: 0, printTwoUp: false } as Partial<PrinterDraft>, match: /canon/i,
+      steps: ["Pasang driver Canon dari situs resmi (bukan driver bawaan Windows). Isi kertas foto, sisi cetak menghadap bawah, dan rapatkan pemandu kertas.", "Cara tercepat: tab Cetak > \"Hilangkan garis putih di tepi\" > Setel 4x6 tanpa border. Ini menyetel Ukuran 4x6 in, Borderless aktif, jenis kertas foto, dan Amount of Extension.", "Canon HANYA mengizinkan borderless pada jenis kertas foto. Bila jenis kertas = Plain Paper, garis putih pasti muncul.", "Masih ada garis tipis di satu sisi? Naikkan Amount of Extension (Minimum > Middle > Maximum). Tepi gambar akan terpotong sedikit, jadi jauhkan logo/teks dari tepi.", "Di Windows: Printing preferences > Page Setup > Borderless Printing dicentang, Paper Size 4\"x6\" 10x15cm, lalu Test print."],
+    },
+    {
       name: "Epson (inkjet)", models: "L8050, L18050, L805, L1800 (seri L / EcoTank)", preset: { printPaperSize: "4r", printFit: "cover", printMarginMm: 0, printTwoUp: false } as Partial<PrinterDraft>, match: /epson/i,
       steps: ["Pasang driver Epson. Isi kertas foto (mis. Premium Glossy Photo Paper) dengan sisi cetak menghadap yang benar.", "Printing preferences: Paper Size = 4x6 in (atau 4R) dan aktifkan Borderless bila ada; Paper Type = jenis kertas foto; Quality = Photo / High.", "Inkjet butuh waktu kering: ambil hasil setelah selesai, jangan ditumpuk langsung.", "Bila ada tepi putih tipis, pastikan Borderless aktif di driver dan margin STUDIODO = 0. Cek tinta secara berkala (Epson Status Monitor)."],
     },
@@ -161,7 +175,7 @@ export default function PrinterSettings() {
   return (
     <div className="flex flex-col items-stretch gap-4">
       <nav className="flex gap-1 self-start rounded-full border border-fg/10 bg-fg/[0.05] p-1" aria-label="Pengaturan printer">
-        {([["print", "Cetak"], ["extra", "Print tambahan & Offline"], ["guide", "Panduan printer"]] as const).map(([id, label]) => (
+        {([["print", "Cetak"], ["guide", "Panduan printer"]] as const).map(([id, label]) => (
           <button key={id} type="button" onClick={() => setTab(id)} className={`rounded-full px-4 py-1.5 text-sm font-semibold transition ${tab === id ? "bg-fg text-canvas shadow-md" : "text-fg/55 hover:text-fg"}`}>{label}</button>
         ))}
       </nav>
@@ -236,6 +250,40 @@ export default function PrinterSettings() {
             </div>
           </section>
 
+          <section className={sectionClass}>
+            <p className="eyebrow">DRIVER PRINTER</p>
+            <h2 className="font-display text-xl font-semibold">Hilangkan garis putih di tepi</h2>
+            <p className="mt-1 text-sm text-[var(--kiosk-muted)]">Garis putih biasanya berasal dari setelan driver Windows (kertas A4, Borderless mati, atau kertas Plain), bukan dari gambar. Tombol di bawah membaca setelan itu dan menyetelnya ke 4x6 in tanpa border.</p>
+            <div className="mt-4 space-y-3">
+              {!window.studiodo?.readBorderless ? (
+                <p className="text-xs text-fg/45">Hanya tersedia di aplikasi desktop STUDIODO versi terbaru.</p>
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button type="button" onClick={checkBorderless} disabled={borderlessBusy} className="rounded-xl border border-fg/15 px-4 py-2 text-sm hover:border-accent disabled:opacity-50">Cek setelan driver</button>
+                    <button type="button" onClick={applyBorderlessSetup} disabled={borderlessBusy} className="rounded-xl bg-accent px-4 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-50">Setel 4x6 tanpa border</button>
+                  </div>
+                  <Field label="Amount of Extension (Canon) — makin besar, makin sedikit garis putih tapi tepi makin terpotong">
+                    <Select className={inputClass} value={borderlessLevel} onChange={(e) => setBorderlessLevel(e.target.value as "1" | "2" | "3")}>
+                      <option value="1">Minimum — tepi paling utuh, bisa ada garis tipis</option>
+                      <option value="2">Middle — seimbang (disarankan)</option>
+                      <option value="3">Maximum — tanpa garis, tepi terpotong paling banyak</option>
+                    </Select>
+                  </Field>
+                  {borderlessInfo && (
+                    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 rounded-xl border border-fg/10 bg-fg/[0.04] p-3 text-xs">
+                      <dt className="text-fg/50">Kertas</dt><dd className={/4\s*"?\s*x\s*6|10\s*x\s*15/i.test(borderlessInfo.paper ?? "") ? "text-emerald-300" : "text-amber-300"}>{borderlessInfo.paper}</dd>
+                      <dt className="text-fg/50">Borderless</dt><dd className={borderlessInfo.borderless === "psk:Borderless" ? "text-emerald-300" : "text-amber-300"}>{borderlessInfo.borderless === "psk:Borderless" ? "Aktif" : "Mati"}</dd>
+                      <dt className="text-fg/50">Jenis kertas</dt><dd className={/plain|biasa/i.test(borderlessInfo.paperType ?? "") ? "text-amber-300" : "text-emerald-300"}>{borderlessInfo.paperType}</dd>
+                      {borderlessInfo.hasExtension && (<><dt className="text-fg/50">Extension</dt><dd>{borderlessInfo.extension ?? "—"}</dd></>)}
+                    </dl>
+                  )}
+                  {borderlessMsg && <p className={`text-xs ${borderlessMsg.ok ? "text-emerald-300" : "text-red-300"}`}>{borderlessMsg.text}</p>}
+                </>
+              )}
+            </div>
+          </section>
+
           <div className="flex items-center gap-3 xl:order-last xl:col-span-2">
             <button type="button" onClick={save} disabled={saving || !dirty} className="flex items-center gap-2 rounded-xl bg-accent px-5 py-3 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40">
               {saving && <Spinner size="sm" />}
@@ -243,39 +291,6 @@ export default function PrinterSettings() {
             </button>
             {dirty && <button type="button" onClick={cancel} className="text-sm text-fg/50 hover:text-fg">Batalkan perubahan</button>}
           </div>
-        </div>
-      )}
-
-      {tab === "extra" && (
-        <div className="grid items-start gap-5 xl:grid-cols-2">
-          <section className={sectionClass}>
-            <p className="eyebrow">PENJUALAN</p>
-            <h2 className="font-display text-xl font-semibold">Additional Print</h2>
-            <p className="mt-1 text-sm text-[var(--kiosk-muted)]">Customer dapat membeli lembar 4R tambahan dari halaman hasil setelah sesi utama lunas.</p>
-            <label className="mt-4 flex items-center gap-3">
-              <input type="checkbox" checked={additionalPrintConfig.enabled} onChange={(e) => setAdditionalPrintConfig({ ...additionalPrintConfig, enabled: e.target.checked })} />
-              <span className="text-sm text-fg/70">Aktifkan pembelian print tambahan</span>
-            </label>
-            <div className="mt-3 grid gap-3 sm:grid-cols-3">
-              <Field label="Label customer"><input className={inputClass} value={additionalPrintConfig.label} onChange={(e) => setAdditionalPrintConfig({ ...additionalPrintConfig, label: e.target.value })} /></Field>
-              <Field label="Harga per lembar"><input className={inputClass} type="number" min={0} value={additionalPrintConfig.price} onChange={(e) => setAdditionalPrintConfig({ ...additionalPrintConfig, price: Math.max(0, Number(e.target.value) || 0) })} /></Field>
-              <Field label="Maksimal per transaksi"><input className={inputClass} type="number" min={1} max={20} value={additionalPrintConfig.max} onChange={(e) => setAdditionalPrintConfig({ ...additionalPrintConfig, max: Math.max(1, Math.min(20, Number(e.target.value) || 1)) })} /></Field>
-            </div>
-            <button type="button" onClick={saveAdditionalPrintConfig} className="mt-3 rounded-xl bg-accent px-4 py-2 text-sm font-semibold">{additionalPrintSaved ? "Tersimpan" : "Simpan additional print"}</button>
-          </section>
-          <section className={sectionClass}>
-            <p className="eyebrow">OFFLINE</p>
-            <h2 className="font-display text-xl font-semibold">Offline Mode</h2>
-            <label className="mt-4 flex items-center gap-3">
-              <input type="checkbox" checked={draft.offlineModeEnabled} onChange={(e) => set("offlineModeEnabled", e.target.checked)} />
-              <span className="text-sm text-fg/70">Izinkan Offline Mode (paket terakhir, bayar manual, foto dan print lokal)</span>
-            </label>
-            <p className="mt-2 text-xs leading-relaxed text-fg/50">Saat internet putus, sesi tetap jalan dan foto disimpan di komputer ini, lalu dikirim otomatis begitu internet kembali. Sesi berbayar saat offline butuh <strong>PIN petugas</strong> (atur di Kiosk → Akses operator) dan tercatat sebagai &ldquo;Offline&rdquo; di Transaksi agar kamu cek pembayarannya manual. Link/QR foto menyusul setelah online.</p>
-            <div className="mt-4 flex items-center gap-3">
-              <button type="button" onClick={save} disabled={saving || !dirty} className="rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40">Simpan</button>
-              {dirty && <button type="button" onClick={cancel} className="text-sm text-fg/50 hover:text-fg">Batalkan perubahan</button>}
-            </div>
-          </section>
         </div>
       )}
 

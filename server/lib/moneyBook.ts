@@ -1,5 +1,6 @@
 import { db } from "../db/client.js";
 import { paymentRecords } from "../db/schema.js";
+import { notifyPayment } from "./webPush.js";
 
 // Writing the money book (payment_records). Reading and adding it up is in lib/dailyIncome.ts.
 //
@@ -16,6 +17,7 @@ export async function recordPayment(dbx: Dbx, row: NewPaymentRecord): Promise<bo
   const inserted = await dbx.insert(paymentRecords).values(row)
     .onConflictDoNothing({ target: [paymentRecords.tenantId, paymentRecords.ref] })
     .returning({ id: paymentRecords.id });
+  if (inserted.length > 0) notifyPayment(row as Parameters<typeof notifyPayment>[0]); // phone notification, fire-and-forget
   return inserted.length > 0;
 }
 

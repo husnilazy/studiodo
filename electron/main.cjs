@@ -10,6 +10,7 @@ const { autoUpdater } = require("electron-updater");
 const { startCanonBridge, stopCanonBridge, getCanonBridgeStatus, setBridgeMode } = require("./canon-bridge.cjs");
 const { startDigicamBridge, stopDigicamBridge } = require("./digicam-bridge.cjs");
 const { listPrinters, printImage, waitForPrintQueue } = require("./print.cjs");
+const { readBorderless, applyBorderless } = require("./printer-borderless.cjs");
 const { readPrinterConnections, probeHost } = require("./printer-connection.cjs");
 const device = require("./device.cjs");
 const path = require("path");
@@ -623,6 +624,9 @@ ipcMain.handle("print:openSystemSettings", async () => {
   await shell.openExternal("ms-settings:printers");
   return { ok: true };
 });
+// Driver defaults that cause white edges (paper, Borderless, paper type, Amount of Extension) — electron/printer-borderless.cjs.
+ipcMain.handle("print:readBorderless", async (_event, payload) => readBorderless({ printerName: payload?.printerName }));
+ipcMain.handle("print:applyBorderless", async (_event, payload) => applyBorderless({ printerName: payload?.printerName, level: payload?.level, dryRun: Boolean(payload?.dryRun) }));
 ipcMain.handle("print:waitDone", async (_event, payload) => {
   try {
     return await waitForPrintQueue(payload ?? {});

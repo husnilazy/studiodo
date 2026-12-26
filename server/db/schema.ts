@@ -614,6 +614,60 @@ export const sessions = pgTable("sessions", {
   index("sessions_event_id_idx").on(table.eventId, table.createdAt),
 ]);
 
+// Profit sharing ("bagi hasil"): an agreement with a partner (a café hosting a booth, a venue, an event organiser). It says which
+// booth (or all of them), what percentage of the income goes to the partner, whether a cost share is taken off first, and from
+// when to when it applies. The amounts are always COMPUTED from the money book (payment_records), never stored; only the
+// settlements ("sudah dibayarkan ke mitra") are written down.
+export const revenueShares = pgTable("revenue_shares", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  tenantId: uuid("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+  partnerName: text("partner_name").notNull(),
+  kioskKeyId: uuid("kiosk_key_id").references(() => kioskKeys.id, { onDelete: "set null" }), // null = every booth of the tenant
+  boothScopeAll: boolean("booth_scope_all").notNull().default(false), // true = every booth (kioskKeyId stays null); false with null key = booth was deleted
+  sharePercent: numeric("share_percent", { precision: 5, scale: 2 }).notNull(), // the partner's cut of the base
+  costPercent: numeric("cost_percent", { precision: 5, scale: 2 }).notNull().default("0"), // taken off the income first (gateway fee, ink, paper), only when basis = 'net'
+  basis: text("basis").notNull().default("gross"), // 'gross' | 'net'
+  startsOn: text("starts_on"), // YYYY-MM-DD (WIB), null = no start
+  endsOn: text("ends_on"),
+  note: text("note"),
+  active: boolean("active").notNull().default(true),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (table) => [index("revenue_shares_tenant_idx").on(table.tenantId)]);
+
+export const revenueShareSettlements = pgTable("revenue_share_settlements", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  tenantId: uuid("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+  shareId: uuid("share_id").notNull().references(() => revenueShares.id, { onDelete: "cascade" }),
+  fromDay: text("from_day").notNull(),
+  toDay: text("to_day").notNull(),
+  amount: numeric("amount", { precision: 14, scale: 2 }).notNull(), // what was handed to the partner
+  paidAt: timestamp("paid_at").notNull().defaultNow(),
+  note: text("note"),
+}, (table) => [index("revenue_share_settlements_share_idx").on(table.shareId, table.toDay)]);
+
+// Phones/browsers that asked to be notified (Web Push, the PWA at /m). One row per device; a dead endpoint is deleted when the push
+// service says it is gone. `prefs` are the kinds of alert that device wants.
+export const pushSubscriptions = pgTable("push_subscriptions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  tenantId: uuid("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+  adminId: uuid("admin_id"),
+  endpoint: text("endpoint").notNull().unique(),
+  p256dh: text("p256dh").notNull(),
+  auth: text("auth").notNull(),
+  userAgent: text("user_agent"),
+  prefs: jsonb("prefs").$type<{ payments: boolean; problems: boolean; offline: boolean }>().notNull().default({ payments: true, problems: true, offline: true }),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  lastPushAt: timestamp("last_push_at"),
+}, (table) => [index("push_subscriptions_tenant_idx").on(table.tenantId)]);
+
+// The server's VAPID key pair for Web Push, generated once (unless VAPID_* env vars are set). The private key is encrypted.
+export const pushVapid = pgTable("push_vapid", {
+  id: integer("id").primaryKey().default(1),
+  publicKey: text("public_key").notNull(),
+  privateKeyEnc: text("private_key_enc").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
 // Events ("Acara"): a tenant runs many, each on its own booths and schedule. An event that lists no booth runs on EVERY booth
 // of the tenant. Whether one is live is decided by lib/events.ts on the server — never by what a kiosk claims.
 export const events = pgTable("events", {
