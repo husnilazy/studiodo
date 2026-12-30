@@ -268,13 +268,15 @@ export default function PilihPaket() {
   const boothConfig = useBoothConfig((state) => state.config);
   const offlineModeEnabled = boothConfig.offlineModeEnabled;
   const eventActive = isEventActive(boothConfig);
+  const eventCoversEntry = eventActive && (boothConfig.eventFreeEntry || boothConfig.eventVoucherOnly);
   const packageLayout = resolvePackageLayout(boothConfig);
   // Mounted inside the WYSIWYG editor (ScreenBuilder.tsx) too — if this tenant has an event live, the
   // auto-redirect below would otherwise bounce the admin straight out of the editor.
   const positionable = usePositionableContext();
 
   useEffect(() => {
-    if (positionable?.editMode || !eventActive || selectedPackage?.id === EVENT_PACKAGE_ID) return;
+    // Only a free or voucher-entry event replaces the packages; a paid event keeps the booth's packages and prices.
+    if (positionable?.editMode || !eventCoversEntry || selectedPackage?.id === EVENT_PACKAGE_ID) return;
     const eventPhotoCount = boothConfig.eventMaxPhotosPerSession > 0 ? boothConfig.eventMaxPhotosPerSession : Math.max(1, boothConfig.maxPhotosPerSession);
     setPackage({
       id: EVENT_PACKAGE_ID,
@@ -287,7 +289,7 @@ export default function PilihPaket() {
     });
     setSelectedExtras([]);
     navigate(getNextRoute("packages", boothConfig.kioskFlow));
-  }, [boothConfig, eventActive, navigate, selectedPackage, setPackage, setSelectedExtras, positionable?.editMode]);
+  }, [boothConfig, eventCoversEntry, navigate, selectedPackage, setPackage, setSelectedExtras, positionable?.editMode]);
 
   useEffect(() => {
     let cancelled = false;
@@ -358,7 +360,7 @@ export default function PilihPaket() {
 
   // One price for the booth: no package list at all. With extra prints on sale the customer lands straight on "how many prints";
   // without them there is nothing to ask, so go on to the next step (but not again when they come back, which would trap them).
-  const onePriceActive = !eventActive && !!singlePackage && !positionable?.editMode;
+  const onePriceActive = !eventCoversEntry && !!singlePackage && !positionable?.editMode;
   const printsOnSale = Boolean(printOption?.enabled && printOption.max >= 1);
   const skipAhead = onePriceActive && !loading && printLoaded && printOption !== null && !printsOnSale && !cameBack;
   useEffect(() => {
@@ -370,7 +372,7 @@ export default function PilihPaket() {
     <>
         {eventActive && (
           <div className="rounded-2xl border border-emerald-400/30 bg-emerald-500/10 px-5 py-3 text-center text-sm text-emerald-700">
-            <span className="font-semibold">{boothConfig.eventName || "Event aktif"}</span> · {boothConfig.eventFreeEntry ? "Semua paket gratis di event ini" : "Promo event sedang berlaku"}
+            <span className="font-semibold">{boothConfig.eventName || "Event aktif"}</span> · {boothConfig.eventFreeEntry ? "Semua paket gratis di event ini" : boothConfig.eventVoucherOnly ? "Masuk dengan voucher event" : "Event sedang berlangsung"}
           </div>
         )}
 
@@ -392,15 +394,15 @@ export default function PilihPaket() {
           <p className="rounded-xl border border-amber-400/30 bg-amber-400/10 px-4 py-2 text-center text-sm text-amber-700">Mode offline aktif. Paket terakhir tersimpan di perangkat.</p>
         )}
 
-        {!eventActive && singlePackage && (
+        {!eventCoversEntry && singlePackage && (
           <SinglePriceCard pkg={singlePackage} onChoose={requestChoose} skin={skin} />
         )}
-        {!eventActive && !singlePackage && layout === "list" && (
+        {!eventCoversEntry && !singlePackage && layout === "list" && (
           <div className="flex w-full max-w-[1100px] flex-col gap-4">
             {packages.map((pkg, i) => <PackageRow key={pkg.id} pkg={pkg} index={i} onChoose={requestChoose} skin={skin} />)}
           </div>
         )}
-        {!eventActive && !singlePackage && layout === "carousel" && (
+        {!eventCoversEntry && !singlePackage && layout === "carousel" && (
           <>
             <div className="pkg-carousel">
               {packages.map((pkg, i) => (
@@ -412,7 +414,7 @@ export default function PilihPaket() {
             {packages.length > 1 && <p className="-mt-4 flex items-center gap-2 text-sm text-muted"><Icon name="arrow-left" className="h-4 w-4" /> Geser untuk melihat paket lain <Icon name="arrow-right" className="h-4 w-4" /></p>}
           </>
         )}
-        {!eventActive && !singlePackage && layout === "grid" && (
+        {!eventCoversEntry && !singlePackage && layout === "grid" && (
           // Tablet tegak muat 2 kolom: kartu ganjil yang tersisa ditaruh di tengah (mulai 700px, di bawah itu cuma 1 kolom).
           <div className="grid w-full max-w-[1500px] items-stretch gap-6 tablet:portrait:min-[700px]:[&>*:last-child:nth-child(odd)]:col-span-2 tablet:portrait:min-[700px]:[&>*:last-child:nth-child(odd)]:max-w-[calc(50%-0.75rem)]" style={{ gridTemplateColumns: columns ? `repeat(${columns}, minmax(0, 1fr))` : "repeat(auto-fit, minmax(min(100%, 17rem), 1fr))" }}>
             {packages.map((pkg, i) => (

@@ -471,6 +471,8 @@ export const vouchers = pgTable("vouchers", {
   customerName: text("customer_name"),
   // Custom-frame voucher: redeeming it puts the session straight into this (customer-specific) template.
   frameId: uuid("frame_id"),
+  // Entry code of one event (generated here or typed in from the organiser's own printed tickets). FK in migration 0061.
+  eventId: uuid("event_id"),
   // Where the code may be used: 'all' booths of the tenant, or only the ones listed in voucher_booths. An explicit column (not
   // "no rows = everywhere") so that deleting the last listed booth leaves the code valid NOWHERE instead of everywhere.
   boothScope: text("booth_scope").notNull().default("all"), // 'all' | 'selected'
@@ -680,6 +682,10 @@ export const events = pgTable("events", {
   startsAt: timestamp("starts_at"), // null = no start limit
   endsAt: timestamp("ends_at"), // null = no end limit
   freeEntry: boolean("free_entry").notNull().default(true), // sessions need no payment while live
+  voucherOnly: boolean("voucher_only").notNull().default(false), // with freeEntry off: entry is by this event's voucher codes only
+  extraPrintPrice: integer("extra_print_price"), // per extra sheet during the event; null = the booth's own setting, 0 = not sold
+  extraPrintMax: integer("extra_print_max").notNull().default(5),
+  settings: jsonb("settings").$type<Record<string, unknown>>().notNull().default({}), // look + session mode overrides, see sanitizeEventSettings
   timerEnabled: boolean("timer_enabled").notNull().default(true),
   sessionTimerMinutes: integer("session_timer_minutes").notNull().default(5),
   maxPhotos: integer("max_photos").notNull().default(0), // 0 = follow the booth's own limit

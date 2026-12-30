@@ -10,7 +10,7 @@ import { useTemplateLibrary, type LocalTemplate } from "@/lib/templateStore";
 import { useStickerLibrary } from "@/lib/stickerStore";
 import { BUILTIN_CATEGORIES, buildStickerAssets, resolveStickerDataUrl, useEmojiVersion } from "@/lib/builtinStickers";
 import { api } from "@/lib/api";
-import { addPendingPhoto, isBrowserOnline, isOfflineSessionId } from "@/lib/offlineStore";
+import { addPendingPhoto, isBrowserOnline, serverSessionId } from "@/lib/offlineStore";
 import type { PhotoSticker, CameraFilter } from "@/lib/sessionStore";
 import { FILTER_LABELS, FILTER_CSS, composeFilterCss } from "@/lib/sessionStore";
 import { useBoothConfig } from "@/lib/boothConfigStore";
@@ -313,7 +313,8 @@ export default function PreviewFoto() {
     if (!sessionId) return;
     try {
       const blob = await (await fetch(alt.url)).blob();
-      if (isBrowserOnline() && !isOfflineSessionId(sessionId)) await api.uploadPhoto(sessionId, slot, blob);
+      const remoteId = serverSessionId(sessionId);
+      if (isBrowserOnline() && remoteId) await api.uploadPhoto(remoteId, slot, blob);
       else await addPendingPhoto(sessionId, slot, blob);
     } catch (error) {
       console.warn("Foto sudut lain belum tersimpan ke server, akan dicoba lagi saat sinkronisasi", error);

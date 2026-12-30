@@ -26,7 +26,7 @@ export default function DeviceMismatchScreen() {
       {/* Same path as a revoked key: drop the stored key and go back to the pairing form (login → enter key). */}
       <button
         type="button"
-        onClick={() => window.dispatchEvent(new Event("studiodo-kiosk-pairing-required"))}
+        onClick={() => window.dispatchEvent(new Event("studiodo-kiosk-pair-new"))}
         className="k-btn k-btn-accent px-8"
       >
         Pasang key baru

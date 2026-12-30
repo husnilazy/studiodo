@@ -48,6 +48,34 @@ export const BRANDING_COLOR_KEYS = ["accentColor", "backgroundColor", "surfaceCo
 export const BRANDING_IMAGE_KEYS = ["logoUrl", "idleCoverUrl", "idleBannerUrl"] as const;
 const HEX = /^#[0-9a-fA-F]{6}$/;
 
+const CHOICES: Record<string, readonly string[]> = {
+  kioskStyle: ["default", "minimal", "immersive", "playful", "fun", "fullcam", "clean", "film", "cloud"],
+  idleLayout: ["center", "left", "fullbleed", "split"],
+  packageLayout: ["grid", "list", "carousel"],
+  captureLayout: ["panels", "fullscreen"],
+  fontPairing: ["studiodo", "classic", "warm-serif", "rounded-modern"],
+  buttonStyle: ["rounded", "pill", "square"],
+  buttonSize: ["small", "medium", "large"],
+  captureVibe: ["Electric", "Cotton Candy", "Ocean", "Sunset", "Mono"],
+};
+const SETTING_NUMBERS: Record<string, [number, number]> = { countdownSeconds: [1, 10], printCopies: [1, 10] };
+const SETTING_BOOLS = ["autoCaptureEnabled", "beepEnabled", "autoPrintEnabled", "animationsEnabled"];
+const SETTING_FEATURES = ["retake", "filters", "stickers", "advancedPhotoEditor", "frameChoice", "orientationChoice", "tutorialEnabled", "customerForm", "socialConsentPopup", "print", "shareQr", "download", "resultBrand"];
+
+/** Pure: the look and session settings an event overrides on the kiosk. Unknown or invalid entries are dropped. */
+export function sanitizeEventSettings(raw: unknown): Record<string, unknown> {
+  if (!raw || typeof raw !== "object") return {};
+  const input = raw as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const [key, allowed] of Object.entries(CHOICES)) if (typeof input[key] === "string" && allowed.includes(input[key] as string)) out[key] = input[key];
+  for (const [key, [min, max]] of Object.entries(SETTING_NUMBERS)) if (typeof input[key] === "number" && Number.isFinite(input[key])) out[key] = Math.max(min, Math.min(max, Math.round(input[key] as number)));
+  for (const key of SETTING_BOOLS) if (typeof input[key] === "boolean") out[key] = input[key];
+  const features = (input.features ?? {}) as Record<string, unknown>;
+  const kept = Object.fromEntries(SETTING_FEATURES.filter((key) => typeof features[key] === "boolean").map((key) => [key, features[key]]));
+  if (Object.keys(kept).length > 0) out.features = kept;
+  return out;
+}
+
 /** Pure: keeps only whitelisted branding. Text/colour are validated here; image values are passed through (data: URIs are stored by the route). */
 export function sanitizeBranding(raw: unknown): { ok: true; value: Record<string, string> } | { ok: false; error: string } {
   if (raw === undefined || raw === null) return { ok: true, value: {} };
@@ -71,12 +99,16 @@ export function sanitizeBranding(raw: unknown): { ok: true; value: Record<string
 export interface EventInput {
   revertToStandard: boolean;
   branding: Record<string, string>;
+  settings: Record<string, unknown>;
   name: string;
   description: string;
   enabled: boolean;
   startsAt: Date | null;
   endsAt: Date | null;
   freeEntry: boolean;
+  voucherOnly: boolean;
+  extraPrintPrice: number | null;
+  extraPrintMax: number;
   timerEnabled: boolean;
   sessionTimerMinutes: number;
   maxPhotos: number;
@@ -128,6 +160,9 @@ export function sanitizeEventInput(raw: unknown): { ok: true; value: EventInput 
       startsAt: startsAt.value,
       endsAt: endsAt.value,
       freeEntry: b.freeEntry !== false,
+      voucherOnly: b.freeEntry === false && b.voucherOnly === true,
+      extraPrintPrice: b.extraPrintPrice === null || b.extraPrintPrice === undefined || b.extraPrintPrice === "" ? null : readInt(b.extraPrintPrice, 0, 0, 10_000_000),
+      extraPrintMax: readInt(b.extraPrintMax, 5, 1, 20),
       timerEnabled: b.timerEnabled !== false,
       sessionTimerMinutes: readInt(b.sessionTimerMinutes, 5, 1, 30),
       maxPhotos: readInt(b.maxPhotos, 0, 0, 50),
@@ -138,9 +173,16 @@ export function sanitizeEventInput(raw: unknown): { ok: true; value: EventInput 
       kioskKeyIds,
       revertToStandard: b.revertToStandard === true,
       branding: branding.value,
+      settings: sanitizeEventSettings(b.settings),
       frameIds: Array.isArray(b.frameIds) ? [...new Set(b.frameIds.map(String).filter((id) => UUID.test(id)))].slice(0, 30) : [],
     },
   };
+}
+
+/** The booth's extra-print offer as an event changes it (null price = the booth's own setting stays). */
+export function eventPrintConfig<T extends { enabled: boolean; price: number; max: number }>(base: T, event: Pick<EventRow, "extraPrintPrice" | "extraPrintMax"> | null | undefined): T {
+  if (!event || event.extraPrintPrice === null || event.extraPrintPrice === undefined) return base;
+  return { ...base, enabled: event.extraPrintPrice > 0, price: event.extraPrintPrice, max: event.extraPrintMax };
 }
 
 /** How many sessions each of these events has started (one query for all of them). */
@@ -219,6 +261,7 @@ export function eventForKiosk(event: EventRow | null, frameCount = 0) {
     startsAt: event.startsAt ? new Date(event.startsAt).toISOString() : "",
     endsAt: event.endsAt ? new Date(event.endsAt).toISOString() : "",
     freeEntry: event.freeEntry,
+    voucherOnly: event.voucherOnly,
     timerEnabled: event.timerEnabled,
     sessionTimerMinutes: event.sessionTimerMinutes,
     maxPhotos: event.maxPhotos,
@@ -226,6 +269,7 @@ export function eventForKiosk(event: EventRow | null, frameCount = 0) {
     hasVideo: event.hasVideo,
     frameCount,
     branding: event.branding ?? {},
+    settings: event.settings ?? {},
     version: new Date(event.updatedAt).toISOString(),
   };
 }

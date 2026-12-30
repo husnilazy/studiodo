@@ -11,6 +11,7 @@ import { usePaidGuard } from "@/lib/usePaidGuard";
 import { useBoothConfig } from "@/lib/boothConfigStore";
 import { getNextRoute, getPreviousRoute } from "@/lib/kioskFlow";
 import { sendSessionOp, addPendingSession, createOfflineSessionId, isBrowserOnline } from "@/lib/offlineStore";
+import { ApiError } from "@/lib/api";
 import { ScreenLayoutBoundary } from "@/lib/screenBuilder/ScreenLayoutBoundary";
 import { usePositionableContext } from "@/lib/screenBuilder/PositionableContext";
 import Positionable from "@/components/Positionable";
@@ -30,6 +31,7 @@ type Mode = "choose" | "voucher" | "qris";
 // checking the database well after the ring hits zero instead of abandoning
 // a payment that's still in flight.
 const QRIS_DISPLAY_SECONDS = 300;
+const FREE_SESSION_WAIT_MS = 3500; // how long a guest with nothing to pay waits for the server before the session starts locally
 const QRIS_POLL_GRACE_SECONDS = 600;
 const POLL_FAILURE_TOLERANCE = 5;
 
@@ -43,7 +45,10 @@ export default function Pembayaran() {
     navigate(getNextRoute("payment", boothConfig.kioskFlow), { replace: true });
   };
   const boothConfig = useBoothConfig((state) => state.config);
+  // Entry by the event's voucher codes only: no QRIS, no cash, just the code box.
+  const voucherOnly = boothConfig.eventEnabled && boothConfig.eventVoucherOnly;
   const offlineModeEnabled = boothConfig.offlineModeEnabled;
+  const eventId = boothConfig.eventEnabled ? boothConfig.eventId : "";
   const eventFreeEntryActive = boothConfig.eventEnabled && boothConfig.eventFreeEntry && (() => {
     const now = Date.now();
     if (boothConfig.eventStartAt) {
@@ -57,6 +62,8 @@ export default function Pembayaran() {
     return true;
   })();
   const [mode, setMode] = useState<Mode>("choose");
+  // A voucher-entry event has nothing to choose: the code box is the payment screen.
+  useEffect(() => { if (voucherOnly && mode === "choose") setMode("voucher"); }, [voucherOnly, mode]);
   const [sessionRetry, setSessionRetry] = useState(0); // bump to try creating the server session again
   const [voucherCode, setVoucherCode] = useState("");
   const [showKeyboard, setShowKeyboard] = useState(false);
@@ -106,28 +113,40 @@ export default function Pembayaran() {
     }
     if (!sessionId && !creatingSessionRef.current) {
       creatingSessionRef.current = true;
-      api
-        .createSession({ packageId: selectedPackage.id === "event-session" ? undefined : selectedPackage.id, orientation, selectedExtras, printQty: selectedExtras.find((extra) => extra.id === "print-qty")?.qty ?? 0 })
-        .then((s) => {
-          setSessionId(s.id);
-          if (eventFreeEntryActive) {
-            sendSessionOp(s.id, "eventFree", { eventName: boothConfig.eventName }).catch(() => undefined);
-          }
-        })
-        .catch((err) => {
-          creatingSessionRef.current = false;
-          if (offlineModeEnabled && !isBrowserOnline()) {
-            const offlineId = createOfflineSessionId();
-            addPendingSession({
-              offlineId,
-              packageId: selectedPackage.id === "event-session" ? undefined : selectedPackage.id,
-              orientation,
-              selectedExtras,
-              printQty: selectedExtras.find((extra) => extra.id === "print-qty")?.qty ?? 0,
-            }).catch(() => undefined);
-            setSessionId(offlineId);
-          } else setError(err instanceof Error ? err.message : "Gagal membuat sesi. Coba lagi.");
-        });
+      const offlineId = createOfflineSessionId();
+      const request = {
+        packageId: selectedPackage.id === "event-session" ? undefined : selectedPackage.id,
+        orientation,
+        selectedExtras,
+        printQty: selectedExtras.find((extra) => extra.id === "print-qty")?.qty ?? 0,
+      };
+      // Nothing to pay (free event or Rp 0 package): the guest must never wait for the internet. The session starts on this
+      // computer and is created on the server, under the same id, whenever the network allows.
+      const nothingToPay = eventFreeEntryActive || (!voucherOnly && Number(selectedPackage.price) + selectedExtras.reduce((sum, extra) => sum + Number(extra.price), 0) === 0);
+      const startLocally = () => {
+        addPendingSession({ offlineId, ...request, eventId: eventId || undefined }).catch(() => undefined);
+        setSessionId(offlineId);
+        if (eventFreeEntryActive) sendSessionOp(offlineId, "eventFree", { eventName: boothConfig.eventName }).catch(() => undefined);
+      };
+      if (nothingToPay && !isBrowserOnline()) {
+        startLocally();
+      } else {
+        const create = api.createSession({ ...request, clientId: offlineId.replace(/^offline-/, "") });
+        const tooSlow = new Promise<never>((_, reject) => window.setTimeout(() => reject(new Error("Server lambat")), FREE_SESSION_WAIT_MS));
+        (nothingToPay ? Promise.race([create, tooSlow]) : create)
+          .then((s) => {
+            setSessionId(s.id);
+            if (eventFreeEntryActive) {
+              sendSessionOp(s.id, "eventFree", { eventName: boothConfig.eventName }).catch(() => undefined);
+            }
+          })
+          .catch((err) => {
+            creatingSessionRef.current = false;
+            const networkProblem = !(err instanceof ApiError) || err.status === 0 || err.status >= 500;
+            if ((nothingToPay && networkProblem) || (offlineModeEnabled && !isBrowserOnline())) startLocally();
+            else setError(err instanceof Error ? err.message : "Gagal membuat sesi. Coba lagi.");
+          });
+      }
     }
     return () => {
       if (pollRef.current) clearInterval(pollRef.current);
@@ -268,7 +287,7 @@ export default function Pembayaran() {
   };
 
   // A package priced at Rp 0 needs no payment step at all — offering "Bayar dengan QRIS" for Rp 0 only confuses people.
-  const isFreePackage = totalAmount === 0 && !eventFreeEntryActive;
+  const isFreePackage = totalAmount === 0 && !eventFreeEntryActive && !voucherOnly;
   const startFree = async () => {
     if (sessionId) await sendSessionOp(sessionId, "eventFree", { eventName: selectedPackage?.name ? `Gratis · ${selectedPackage.name}` : "Gratis" }).catch(() => undefined);
     leavePayment();
@@ -305,6 +324,7 @@ export default function Pembayaran() {
       const offlineId = createOfflineSessionId();
       addPendingSession({
         offlineId,
+        eventId: eventId || undefined,
         packageId: selectedPackage.id === "event-session" ? undefined : selectedPackage.id,
         orientation,
         selectedExtras,
@@ -402,7 +422,7 @@ export default function Pembayaran() {
           <p role="status" className="flex items-center gap-2 text-sm text-muted"><Spinner className="h-4 w-4" />Menyiapkan sesi…</p>
         )}
 
-        {mode === "choose" && !isFreePackage && !eventFreeEntryActive && (
+        {mode === "choose" && !isFreePackage && !eventFreeEntryActive && !voucherOnly && (
           <Positionable id="choose-buttons" type="system-button" label="Pilihan Metode Bayar">
             <div className={skin?.rows ? "flex w-full max-w-2xl flex-col gap-3" : "flex flex-wrap justify-center gap-5"}>
               <button type="button" onClick={startQris} disabled={!sessionReady} className={cardClass} style={skin?.card}>
@@ -583,7 +603,8 @@ export default function Pembayaran() {
   const title = boothConfig.paymentHeadline || "Pembayaran";
   const subtitle = mode === "voucher" ? "Masukkan kode voucher atau invoice cash dari petugas." : isFreePackage || eventFreeEntryActive ? "Tidak ada yang perlu dibayar. Langsung berfoto!" : "Pilih cara bayar yang paling nyaman buatmu.";
   const orderCaption = `${selectedPackage?.name ?? "Paket"}${selectedExtras.length > 0 ? ` + ${selectedExtras.map((e) => e.name).join(", ")}` : ""}`;
-  const goBack = () => (mode === "choose" ? navigate(getPreviousRoute("payment", boothConfig.kioskFlow)) : setMode("choose"));
+  const atStart = mode === "choose" || (voucherOnly && mode === "voucher");
+  const goBack = () => (atStart ? navigate(getPreviousRoute("payment", boothConfig.kioskFlow)) : setMode("choose"));
 
   // The tenant's own layout (UI Builder). The old screen builder's canvas keeps showing the built-in screen it edits.
   const design = boothConfig.paymentDesign;
@@ -598,7 +619,7 @@ export default function Pembayaran() {
             total={{ caption: orderCaption, amount: payableAmount === 0 ? "Gratis" : rupiah(payableAmount), before: payableAmount !== totalAmount && totalAmount > 0 ? rupiah(totalAmount) : null }}
             renderMethods={(block) => paymentChoices(paySkin(block))}
             onBack={goBack}
-            backLabel={mode === "choose" ? undefined : "Pilih cara bayar lain"}
+            backLabel={atStart ? undefined : "Pilih cara bayar lain"}
             keyboardOpen={showKeyboard && mode === "voucher"}
           />
           {paymentLayers}
@@ -624,7 +645,7 @@ export default function Pembayaran() {
         {paymentChoices()}
         {paymentLayers}
 
-        <BackButton onClick={goBack} label={mode === "choose" ? "Kembali" : "Pilih cara bayar lain"} />
+        <BackButton onClick={goBack} label={atStart ? "Kembali" : "Pilih cara bayar lain"} />
       </KioskPage>
     </ScreenLayoutBoundary>
   );

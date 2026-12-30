@@ -65,6 +65,8 @@ const upload = multer({
 // The combined output video is now the whole photo session recorded in one take, so it is far bigger than a photo or a 2 s clip.
 const mediaUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 200 * 1024 * 1024 } });
 
+const CLIENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 // POST /api/sessions — mulai sesi baru (setelah pilih paket + orientasi)
 sessionsRouter.post("/", requireKioskAuth, requireActiveSubscription, async (req, res) => {
   const tenantId = req.tenantId!;
@@ -74,7 +76,20 @@ sessionsRouter.post("/", requireKioskAuth, requireActiveSubscription, async (req
   const offline = req.body?.offline === true;
   // Events: the server (not the kiosk) knows whether one is live on this booth. A booth subscribed for events only refuses to
   // start anything outside one; every session started during an event is tagged so the event dashboard can count it.
-  const [activeEvent, boothMode] = await Promise.all([resolveActiveEvent(tenantId, req.kioskKeyId), getBoothMode(req.kioskKeyId)]);
+  // The kiosk may name the session itself (a UUID): the same request sent twice (slow network, offline queue) is one session,
+  // and the QR code it printed before the server answered still opens it.
+  const clientId = typeof req.body?.clientId === "string" && CLIENT_ID.test(req.body.clientId) ? req.body.clientId.toLowerCase() : null;
+  if (clientId) {
+    const [existing] = await db.select().from(sessions).where(and(eq(sessions.id, clientId), eq(sessions.tenantId, tenantId)));
+    if (existing) return res.status(200).json(existing);
+  }
+  let [activeEvent, boothMode] = await Promise.all([resolveActiveEvent(tenantId, req.kioskKeyId), getBoothMode(req.kioskKeyId)]);
+  // A session queued while offline belongs to the event that was live when the guest started it, even if it syncs afterwards.
+  if (offline && typeof req.body?.eventId === "string" && CLIENT_ID.test(req.body.eventId)) {
+    const startedAt = Number(req.body?.startedAt);
+    const [own] = await db.select().from(events).where(and(eq(events.id, req.body.eventId), eq(events.tenantId, tenantId)));
+    if (own && Number.isFinite(startedAt) && startedAt <= Date.now() + 5 * 60_000 && Date.now() - startedAt < 7 * 24 * 60 * 60_000 && isEventInWindow(own, startedAt)) activeEvent = own;
+  }
   if (boothMode === "event_only" && !activeEvent) {
     return res.status(403).json({ error: "Booth ini khusus event dan belum ada event yang sedang berlangsung.", code: "event_required" });
   }
@@ -107,9 +122,10 @@ sessionsRouter.post("/", requireKioskAuth, requireActiveSubscription, async (req
     packagePrice = boothPrice;
   }
   const totalAmount = pkg ? packagePrice + canonicalExtras.reduce((sum, extra) => sum + Number(extra.price), 0) : undefined;
-  const [row] = await db
+  const inserted = await db
     .insert(sessions)
     .values({
+      ...(clientId ? { id: clientId } : {}),
       tenantId,
       kioskKeyId: req.kioskKeyId,
       eventId: activeEvent?.id ?? null,
@@ -119,7 +135,14 @@ sessionsRouter.post("/", requireKioskAuth, requireActiveSubscription, async (req
       totalAmount: totalAmount != null ? totalAmount.toFixed(2) : undefined,
       ...(offline ? { paymentMethod: "offline" } : {}),
     })
+    .onConflictDoNothing()
     .returning();
+  let row = inserted[0];
+  if (!row) {
+    [row] = await db.select().from(sessions).where(and(eq(sessions.id, clientId!), eq(sessions.tenantId, tenantId)));
+    if (!row) return res.status(409).json({ error: "Sesi ini sudah dipakai." });
+    return res.status(200).json(row);
+  }
   if (offline) logEvent({ tenantId, level: "info", category: "kiosk", action: "session.offline_created", message: `Sesi dibuat saat booth offline (${totalAmount != null ? "Rp " + totalAmount.toLocaleString("id-ID") : "gratis"}), pembayaran manual belum terverifikasi`, actorType: "kiosk", metadata: { sessionId: row.id } });
   res.status(201).json(row);
 });
@@ -174,10 +197,18 @@ sessionsRouter.patch("/:id", requireKioskAuth, async (req, res) => {
 sessionsRouter.post("/:id/mark-event-free", requireKioskAuth, requireActiveSubscription, async (req, res) => {
   // Verified here now: only while a free-entry event is genuinely live on THIS booth (the name comes from the event, not the kiosk).
   // The session already counts toward the event's cap, so when it was started inside an event, judge THAT event (not "is it still under the cap").
-  const [current] = await db.select({ eventId: sessions.eventId }).from(sessions).where(and(eq(sessions.id, String(req.params.id)), eq(sessions.tenantId, req.tenantId!)));
+  const [current] = await db.select({ eventId: sessions.eventId, totalAmount: sessions.totalAmount }).from(sessions).where(and(eq(sessions.id, String(req.params.id)), eq(sessions.tenantId, req.tenantId!)));
   const own = current?.eventId ? (await db.select().from(events).where(and(eq(events.id, current.eventId), eq(events.tenantId, req.tenantId!))))[0] : undefined;
-  const event = own && isEventInWindow(own) ? own : await resolveActiveEvent(req.tenantId!, req.kioskKeyId);
-  if (!event || !event.freeEntry) return res.status(403).json({ error: "Tidak ada event gratis yang sedang berlangsung di booth ini.", code: "event_not_live" });
+  // eventId was set by the server at creation, so a session started inside a free event stays free even if it syncs later.
+  const event = own ?? await resolveActiveEvent(req.tenantId!, req.kioskKeyId);
+  // A voucher-entry event costs Rp 0 but is only opened by one of its codes.
+  if (event?.voucherOnly) return res.status(403).json({ error: "Event ini memakai voucher. Masukkan kode voucher.", code: "voucher_required" });
+  if (!event || !event.freeEntry) {
+    // A package that costs nothing needs no event.
+    if (current?.totalAmount == null || Number(current.totalAmount) !== 0) return res.status(403).json({ error: "Tidak ada event gratis yang sedang berlangsung di booth ini.", code: "event_not_live" });
+    const [free] = await db.update(sessions).set({ paymentStatus: "success", paymentMethod: "free" }).where(and(eq(sessions.id, String(req.params.id)), eq(sessions.tenantId, req.tenantId!))).returning();
+    return free ? res.json(free) : res.status(404).json({ error: "Sesi tidak ditemukan" });
+  }
   const [row] = await db
     .update(sessions)
     .set({ paymentStatus: "success", paymentMethod: "event", totalAmount: "0.00", voucherCode: event.name.slice(0, 80) || "EVENT", eventId: event.id })

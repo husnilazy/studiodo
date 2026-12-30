@@ -1,7 +1,8 @@
 import { Router } from "express";
+import crypto from "node:crypto";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "../db/client.js";
-import { eventBooths, eventFrames, events, kioskKeys, sessions, templates } from "../db/schema.js";
+import { eventBooths, eventFrames, events, kioskKeys, sessions, templates, vouchers } from "../db/schema.js";
 import { requireAdminAuth } from "../middleware/adminAuth.js";
 import { requireKioskAuth } from "../middleware/kioskAuth.js";
 import { validateUuidParam } from "../middleware/validateUuidParam.js";
@@ -81,8 +82,8 @@ const serialize = (e: EventRow, used: number, boothIds: string[], frameIds: stri
   id: e.id, name: e.name, description: e.description, imageUrl: e.imageUrl, enabled: e.enabled,
   startsAt: e.startsAt ? new Date(e.startsAt).toISOString() : null,
   endsAt: e.endsAt ? new Date(e.endsAt).toISOString() : null,
-  freeEntry: e.freeEntry, timerEnabled: e.timerEnabled, sessionTimerMinutes: e.sessionTimerMinutes, maxPhotos: e.maxPhotos,
-  hasGif: e.hasGif, hasVideo: e.hasVideo, sessionCap: e.sessionCap, revertToStandard: e.revertToStandard, branding: e.branding ?? {},
+  freeEntry: e.freeEntry, voucherOnly: e.voucherOnly, extraPrintPrice: e.extraPrintPrice, extraPrintMax: e.extraPrintMax, timerEnabled: e.timerEnabled, sessionTimerMinutes: e.sessionTimerMinutes, maxPhotos: e.maxPhotos,
+  hasGif: e.hasGif, hasVideo: e.hasVideo, sessionCap: e.sessionCap, revertToStandard: e.revertToStandard, branding: e.branding ?? {}, settings: e.settings ?? {},
   kioskKeyIds: boothIds, frameIds, state: eventState(e, used), sessionCount: used,
 });
 
@@ -129,7 +130,9 @@ async function saveEvent(tenantId: string, id: string | null, body: unknown): Pr
   const values = {
     revertToStandard: v.revertToStandard,
     branding,
+    settings: v.settings,
     name: v.name, description: v.description, enabled: v.enabled, startsAt: v.startsAt, endsAt: v.endsAt, freeEntry: v.freeEntry,
+    voucherOnly: v.voucherOnly, extraPrintPrice: v.extraPrintPrice, extraPrintMax: v.extraPrintMax,
     timerEnabled: v.timerEnabled, sessionTimerMinutes: v.sessionTimerMinutes, maxPhotos: v.maxPhotos, hasGif: v.hasGif, hasVideo: v.hasVideo,
     sessionCap: v.sessionCap, ...(imageUrl !== undefined ? { imageUrl } : {}), updatedAt: new Date(),
   };
@@ -181,12 +184,66 @@ eventsRouter.delete("/:id", admin, async (req, res) => {
   const tenantId = req.tenantId!;
   const event = await ownEvent(tenantId, String(req.params.id));
   if (!event) return res.status(404).json({ error: "Event tidak ditemukan" });
+  // Its codes must not survive as free-for-all vouchers.
+  await db.update(vouchers).set({ active: false }).where(and(eq(vouchers.tenantId, tenantId), eq(vouchers.eventId, event.id)));
   // Frames that were uploaded for this event alone go with it; frames borrowed from the normal library stay.
   const owned = await db.select({ id: templates.id }).from(eventFrames).innerJoin(templates, eq(templates.id, eventFrames.templateId))
     .where(and(eq(eventFrames.eventId, event.id), eq(templates.tenantId, tenantId), eq(templates.category, EVENT_FRAME_CATEGORY)));
   await db.delete(events).where(and(eq(events.id, event.id), eq(events.tenantId, tenantId)));
   if (owned.length > 0) await db.delete(templates).where(and(eq(templates.tenantId, tenantId), inArray(templates.id, owned.map((o) => o.id))));
   logEvent({ tenantId, category: "kiosk", action: "event.deleted", message: `Event "${event.name}" dihapus (sesi tetap tersimpan)`, actorType: "tenant_admin" });
+  res.json({ ok: true });
+});
+
+// ---- entry vouchers of one event: generated here, or typed in from the organiser's own printed tickets -------------------
+eventsRouter.get("/:id/vouchers", admin, async (req, res) => {
+  const tenantId = req.tenantId!;
+  const event = await ownEvent(tenantId, String(req.params.id));
+  if (!event) return res.status(404).json({ error: "Event tidak ditemukan" });
+  const rows = await db.select({ id: vouchers.id, code: vouchers.code, usedCount: vouchers.usedCount, maxUses: vouchers.maxUses, active: vouchers.active })
+    .from(vouchers).where(and(eq(vouchers.tenantId, tenantId), eq(vouchers.eventId, event.id))).orderBy(asc(vouchers.code));
+  res.json({ items: rows });
+});
+
+// POST /api/events/:id/vouchers — { codes: string[] } (manual / batch) or { count, prefix } (generate); maxUses per code
+eventsRouter.post("/:id/vouchers", admin, async (req, res) => {
+  const tenantId = req.tenantId!;
+  const event = await ownEvent(tenantId, String(req.params.id));
+  if (!event) return res.status(404).json({ error: "Event tidak ditemukan" });
+  const maxUses = Math.max(1, Math.min(10_000, Math.round(Number(req.body?.maxUses) || 1)));
+  const manual = Array.isArray(req.body?.codes);
+  let codes: string[];
+  if (manual) {
+    codes = [...new Set((req.body.codes as unknown[]).map((c) => String(c).trim().toUpperCase()).filter(Boolean))];
+    if (codes.some((c) => c.length > 64)) return res.status(400).json({ error: "Kode voucher maksimal 64 karakter." });
+  } else {
+    const count = Math.round(Number(req.body?.count) || 0);
+    const prefix = String(req.body?.prefix ?? "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 16) || "EVENT";
+    if (count < 1) return res.status(400).json({ error: "Jumlah voucher minimal 1." });
+    const made = new Set<string>();
+    while (made.size < Math.min(count, 2000)) made.add(`${prefix}-${crypto.randomUUID().replaceAll("-", "").slice(0, 6).toUpperCase()}`);
+    codes = [...made];
+  }
+  if (codes.length === 0) return res.status(400).json({ error: "Belum ada kode voucher." });
+  if (codes.length > 2000) return res.status(400).json({ error: "Maksimal 2000 kode sekali simpan." });
+  const created = await db.insert(vouchers)
+    .values(codes.map((code) => ({ tenantId, code, discountType: "free", discountValue: "0", maxUses, active: true, eventId: event.id })))
+    .onConflictDoNothing()
+    .returning({ code: vouchers.code });
+  const added = new Set(created.map((r) => r.code));
+  logEvent({ tenantId, category: "kiosk", action: "event.vouchers_added", message: `${added.size} voucher ditambahkan ke event "${event.name}"`, actorType: "tenant_admin" });
+  res.status(201).json({ added: added.size, skipped: codes.filter((c) => !added.has(c)) });
+});
+
+// DELETE /api/events/:id/vouchers/:voucherId — only a code nobody has used
+eventsRouter.delete("/:id/vouchers/:voucherId", admin, async (req, res) => {
+  const tenantId = req.tenantId!;
+  const voucherId = String(req.params.voucherId);
+  if (!/^[0-9a-f-]{36}$/i.test(voucherId)) return res.status(404).json({ error: "Voucher tidak ditemukan" });
+  const gone = await db.delete(vouchers)
+    .where(and(eq(vouchers.id, voucherId), eq(vouchers.tenantId, tenantId), eq(vouchers.eventId, String(req.params.id)), eq(vouchers.usedCount, 0)))
+    .returning({ id: vouchers.id });
+  if (gone.length === 0) return res.status(409).json({ error: "Voucher sudah dipakai atau tidak ditemukan." });
   res.json({ ok: true });
 });
 

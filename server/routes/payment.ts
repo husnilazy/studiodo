@@ -1,7 +1,7 @@
 import { Router } from "express";
 import crypto from "node:crypto";
 import { db } from "../db/client.js";
-import { tenantSettings, tenants, sessions, templates, vouchers, voucherRedemptions, paymentRecords, walletLedger } from "../db/schema.js";
+import { tenantSettings, tenants, sessions, templates, vouchers, voucherRedemptions, paymentRecords, walletLedger, events } from "../db/schema.js";
 import { resolveFrameUrl } from "../lib/frameUrl.js";
 import { and, eq, ne, sql } from "drizzle-orm";
 import { requireKioskAuth } from "../middleware/kioskAuth.js";
@@ -14,6 +14,7 @@ import { loadPlatformDoku } from "../lib/platformDoku.js";
 import { creditPlatformPayment } from "../lib/qrisBalance.js";
 import { makeRateLimiter } from "../lib/clientIp.js";
 import { dokuDetails, gatewayRecordRef, recordPayment, xenditDetails, type GatewayProof } from "../lib/moneyBook.js";
+import { eventPrintConfig } from "../lib/events.js";
 import { boothsOfVouchers } from "../lib/voucherBooths.js";
 import { boothRefusesVoucher, cashShortfall, discountFor, sessionRefusesVoucher, voucherUnusable } from "../lib/voucherRules.js";
 
@@ -131,10 +132,15 @@ async function createXenditQrisInvoice(tenantId: string, externalId: string, amo
   return (await res.json()) as { id: string; qr_string: string };
 }
 
-async function getPrintingConfig(tenantId: string) {
+/** `sessionId`: a session started in an event with its own print price is charged that price, even after the event ends. */
+async function getPrintingConfig(tenantId: string, sessionId?: string) {
   const [config] = await db.select({ enabled: tenantSettings.additionalPrintEnabled, price: tenantSettings.additionalPrintPrice, max: tenantSettings.additionalPrintMax })
     .from(tenantSettings).where(eq(tenantSettings.tenantId, tenantId));
-  return { enabled: config?.enabled ?? true, price: Number(config?.price ?? 15000), max: config?.max ?? 5 };
+  const base = { enabled: config?.enabled ?? true, price: Number(config?.price ?? 15000), max: config?.max ?? 5 };
+  if (!sessionId || !/^[0-9a-f-]{36}$/i.test(sessionId)) return base;
+  const [own] = await db.select({ extraPrintPrice: events.extraPrintPrice, extraPrintMax: events.extraPrintMax })
+    .from(sessions).innerJoin(events, eq(events.id, sessions.eventId)).where(and(eq(sessions.id, sessionId), eq(sessions.tenantId, tenantId)));
+  return eventPrintConfig(base, own);
 }
 
 // Shared by /voucher and /additional-print/voucher — the lookup, active-window,
@@ -374,7 +380,7 @@ paymentRouter.post("/additional-print", requireKioskAuth, requireActiveSubscript
   const tenantId = req.tenantId!;
   const sessionId = String(req.body.sessionId ?? "");
   const quantity = Math.round(Number(req.body.quantity) || 0);
-  const config = await getPrintingConfig(tenantId);
+  const config = await getPrintingConfig(tenantId, sessionId);
   if (!sessionId || quantity < 1 || quantity > config.max || !config.enabled) return res.status(400).json({ error: "Permintaan print tambahan tidak valid" });
   const [session] = await db.select({ paymentStatus: sessions.paymentStatus, totalAmount: sessions.totalAmount }).from(sessions).where(and(eq(sessions.id, sessionId), eq(sessions.tenantId, tenantId)));
   // Split from a single shared check — a session-not-found-for-this-tenant
@@ -449,7 +455,7 @@ paymentRouter.post("/additional-print/voucher", requireKioskAuth, limitVoucherGu
   const sessionId = String(req.body.sessionId ?? "");
   const code = String(req.body.code ?? "");
   const quantity = Math.round(Number(req.body.quantity) || 0);
-  const config = await getPrintingConfig(tenantId);
+  const config = await getPrintingConfig(tenantId, sessionId);
   if (!sessionId || quantity < 1 || quantity > config.max || !config.enabled) return res.status(400).json({ error: "Permintaan print tambahan tidak valid" });
 
   const [session] = await db.select({ paymentStatus: sessions.paymentStatus }).from(sessions).where(and(eq(sessions.id, sessionId), eq(sessions.tenantId, tenantId)));
@@ -459,6 +465,7 @@ paymentRouter.post("/additional-print/voucher", requireKioskAuth, limitVoucherGu
   const found = await findRedeemableVoucher(tenantId, code, req.kioskKeyId);
   if ("error" in found) return res.status(found.status).json({ error: found.error });
   const voucher = found.voucher;
+  if (voucher.eventId) return res.status(400).json({ error: "Voucher event hanya untuk memulai sesi foto, bukan cetak tambahan." });
   if (voucher.frameId) return res.status(400).json({ error: "Voucher frame custom hanya untuk memulai sesi foto, bukan cetak tambahan." });
   const chargeAmount = quantity * config.price;
 
@@ -561,7 +568,7 @@ paymentRouter.post("/voucher", requireKioskAuth, limitVoucherGuesses, requireAct
   // only used up when the session really accepts it.
   const outcome = await db.transaction(async (tx) => {
     const [session] = await tx
-      .select({ totalAmount: sessions.totalAmount, paymentStatus: sessions.paymentStatus, paymentPurpose: sessions.paymentPurpose })
+      .select({ totalAmount: sessions.totalAmount, paymentStatus: sessions.paymentStatus, paymentPurpose: sessions.paymentPurpose, eventId: sessions.eventId })
       .from(sessions).where(and(eq(sessions.id, sessionId), eq(sessions.tenantId, tenantId))).for("update");
     if (!session) return { error: "Sesi tidak ditemukan", status: 404 };
     const [discounted] = await tx.select({ id: voucherRedemptions.id }).from(voucherRedemptions)
@@ -569,6 +576,13 @@ paymentRouter.post("/voucher", requireKioskAuth, limitVoucherGuesses, requireAct
       .where(and(eq(voucherRedemptions.sessionId, sessionId), eq(voucherRedemptions.redemptionPurpose, "session"), ne(vouchers.voucherType, "cash"))).limit(1);
     const refusal = sessionRefusesVoucher(session, voucher, Boolean(discounted));
     if (refusal) return refusal;
+    // An event's codes work only in that event, and a voucher-entry event accepts nothing else (its session costs Rp 0,
+    // so any ordinary promo code would otherwise open it).
+    if (voucher.eventId && voucher.eventId !== session.eventId) return { error: "Voucher ini hanya berlaku di event-nya.", status: 403 };
+    if (session.eventId && !voucher.eventId) {
+      const [event] = await tx.select({ voucherOnly: events.voucherOnly }).from(events).where(eq(events.id, session.eventId));
+      if (event?.voucherOnly) return { error: "Event ini memakai voucher khusus event.", status: 403 };
+    }
 
     const originalAmount = Number(session.totalAmount ?? 0);
     const isCash = voucher.voucherType === "cash";

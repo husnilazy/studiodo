@@ -1,5 +1,5 @@
 import { tracked } from "./netActivity";
-import { clearKioskPairing, getApiBaseUrl, getDeviceId, getDeviceToken, getKioskKey } from "./apiConfig";
+import { getApiBaseUrl, getDeviceId, getDeviceToken, getKioskKey, refreshDeviceIdentity } from "./apiConfig";
 import { videoExtension } from "@/lib/videoMime";
 import type { LayoutElement, ScreenOrientation } from "./screenBuilder/types";
 
@@ -263,11 +263,14 @@ async function retryOnce(send: () => Promise<Response>, signal: AbortSignal): Pr
   return send();
 }
 
-async function requestUncached<T>(path: string, options?: RequestInit): Promise<T | undefined> {
+const REJECTED_DEVICE = ["activation_required", "device_token_invalid", "device_required"];
+
+async function requestUncached<T>(path: string, options?: RequestInit, credentialsRetried = false): Promise<T | undefined> {
   if (adminToken && typeof options?.body === "string" && options.body.length >= OFFLOAD_MIN_CHARS && OFFLOAD_PATHS.test(path)) {
     options = { ...options, body: await offloadDataUris(path, options.body) };
   }
   const kioskKey = getKioskKey();
+  const sentToken = getDeviceToken();
   let res: Response;
   const timeoutController = new AbortController();
   const timeoutId = setTimeout(() => timeoutController.abort(), DEFAULT_TIMEOUT_MS);
@@ -320,18 +323,17 @@ async function requestUncached<T>(path: string, options?: RequestInit): Promise<
     setAdminToken(null);
     window.dispatchEvent(new Event("studiodo-admin-unauthorized"));
   }
-  if (res.status === 401 && body?.code === "kiosk_auth_required" && kioskKey) {
-    clearKioskPairing();
-    window.dispatchEvent(new Event("studiodo-kiosk-pairing-required"));
+  // The key or secret this window holds may be outdated (the Admin window just activated this computer): load the current
+  // ones and try once more before ever asking for the key again.
+  const rejected = kioskKey && ((res.status === 401 && body?.code === "kiosk_auth_required") || (res.status === 403 && REJECTED_DEVICE.includes(body?.code)));
+  if (rejected && !credentialsRetried) {
+    await refreshDeviceIdentity();
+    if (getDeviceToken() !== sentToken || getKioskKey() !== kioskKey) return requestUncached<T>(path, options, true);
   }
+  // The server really does not accept this install: App.tsx shows sign-in + key, but only once no customer is mid-session.
+  if (rejected) window.dispatchEvent(new Event("studiodo-kiosk-pairing-required"));
   if (res.status === 403 && body?.code === "kiosk_device_mismatch") {
     window.dispatchEvent(new Event("studiodo-kiosk-device-mismatch"));
-  }
-  // The server no longer accepts this install's credentials (never activated, secret lost/rotated, old app without a device id):
-  // go back to the sign-in + key screen instead of failing mid-session.
-  if (res.status === 403 && kioskKey && ["activation_required", "device_token_invalid", "device_required"].includes(body?.code)) {
-    clearKioskPairing();
-    window.dispatchEvent(new Event("studiodo-kiosk-pairing-required"));
   }
   // The booth's licence ran out: show the lock screen right away instead of waiting for the next heartbeat.
   if (res.status === 403 && body?.code === "subscription_locked" && kioskKey) {
@@ -497,7 +499,7 @@ export const api = {
   getPublicConfig: (sessionId?: string) => request<{ baseUrl: string; brandName?: string; tagline?: string; logoUrl?: string | null; contactWhatsapp?: string | null; socialInstagram?: string | null; socialTiktok?: string | null; socialFacebook?: string | null; websiteUrl?: string | null; address?: string | null; accentColor?: string | null }>(`/config/public${sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ""}`),
   updateGalleryProfile: (body: Record<string, unknown>) => request<any>("/config/gallery-profile", { method: "PATCH", body: JSON.stringify(body) }),
   getPackages: () => request<any[]>("/packages"),
-  createSession: (body: { packageId?: string; orientation: string; selectedExtras?: { id: string; name: string; price: number; qty?: number }[]; printQty?: number; offline?: boolean }) =>
+  createSession: (body: { packageId?: string; orientation: string; selectedExtras?: { id: string; name: string; price: number; qty?: number }[]; printQty?: number; offline?: boolean; clientId?: string; startedAt?: number; eventId?: string }) =>
     request<any>("/sessions", { method: "POST", body: JSON.stringify(body) }),
   patchSession: (id: string, body: Record<string, unknown>) =>
     request<any>(`/sessions/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
@@ -613,7 +615,7 @@ export const api = {
   startAdditionalPrint: (sessionId: string, quantity: number) => request<{ demo: boolean; qrString: string; amount: number; expiresInSeconds?: number }>("/payment/additional-print", { method: "POST", body: JSON.stringify({ sessionId, quantity }) }),
   redeemAdditionalPrintVoucher: (sessionId: string, code: string, quantity: number) =>
     request<{ valid: boolean; amount: number; cash?: boolean }>("/payment/additional-print/voucher", { method: "POST", body: JSON.stringify({ sessionId, code, quantity }) }),
-  getPrintingConfig: () => request<{ enabled: boolean; label: string; price: number; max: number }>("/config/printing"),
+  getPrintingConfig: (sessionId?: string) => request<{ enabled: boolean; label: string; price: number; max: number }>(`/config/printing${sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ""}`),
   updatePrintingConfig: (body: { enabled: boolean; label: string; price: number; max: number }) => request<{ enabled: boolean; label: string; price: number; max: number }>("/config/printing", { method: "PATCH", body: JSON.stringify(body) }),
   redeemVoucher: (sessionId: string, code: string) =>
     request<{ valid: boolean; amount: number; discount: number; cash?: boolean; invoiceNumber?: string; frame?: { id: string; name: string; imageUrl: string; slots: any[]; canvasWidth: number; canvasHeight: number; orientation: string; outputPreset?: string } | null }>("/payment/voucher", { method: "POST", body: JSON.stringify({ sessionId, code }) }),
@@ -625,6 +627,9 @@ export const api = {
   createCashVoucher: (body: { amount: number; customerName?: string }) => request<any>("/vouchers/cash", { method: "POST", body: JSON.stringify(body) }),
   getVouchers: () => request<any[]>("/vouchers"),
   createVoucher: (body: Record<string, unknown>) => request<any>("/vouchers", { method: "POST", body: JSON.stringify(body) }),
+  getEventVouchers: (eventId: string) => request<{ items: { id: string; code: string; usedCount: number; maxUses: number | null; active: boolean }[] }>(`/events/${eventId}/vouchers`),
+  addEventVouchers: (eventId: string, body: { codes?: string[]; count?: number; prefix?: string; maxUses: number }) => request<{ added: number; skipped: string[] }>(`/events/${eventId}/vouchers`, { method: "POST", body: JSON.stringify(body) }),
+  deleteEventVoucher: (eventId: string, voucherId: string) => request<{ ok: true }>(`/events/${eventId}/vouchers/${voucherId}`, { method: "DELETE" }),
   createVouchersBulk: (body: Record<string, unknown>) => request<{ codes: any[] }>("/vouchers/bulk", { method: "POST", body: JSON.stringify(body) }),
   getVoucherReport: (params: { voucherId?: string; from?: string; to?: string; limit?: number; offset?: number } = {}) => {
     const query = new URLSearchParams();
@@ -676,8 +681,8 @@ export interface BoothSummary { id: string; label: string | null; boothMode?: "s
 export type EventState = "live" | "scheduled" | "ended" | "off" | "full";
 export interface EventItem {
   id: string; name: string; description: string; imageUrl: string | null; enabled: boolean;
-  startsAt: string | null; endsAt: string | null; freeEntry: boolean; timerEnabled: boolean; sessionTimerMinutes: number; maxPhotos: number;
-  hasGif: boolean; hasVideo: boolean; sessionCap: number | null; kioskKeyIds: string[]; frameIds: string[]; revertToStandard: boolean; branding: Record<string, string>; state: EventState; sessionCount: number;
+  startsAt: string | null; endsAt: string | null; freeEntry: boolean; voucherOnly: boolean; extraPrintPrice: number | null; extraPrintMax: number; timerEnabled: boolean; sessionTimerMinutes: number; maxPhotos: number;
+  hasGif: boolean; hasVideo: boolean; sessionCap: number | null; kioskKeyIds: string[]; frameIds: string[]; revertToStandard: boolean; branding: Record<string, string>; settings?: Record<string, unknown>; state: EventState; sessionCount: number;
 }
 export type EventForm = Omit<EventItem, "id" | "state" | "sessionCount" | "imageUrl"> & { imageUrl?: string | null };
 export interface EventStats {
@@ -690,13 +695,14 @@ export interface EventStats {
 export interface EventGalleryItem { id: string; createdAt: string; orientation: string; shareUrl: string | null; booth: string | null; stripUrl: string | null; photoUrls: string[]; gifUrl: string | null; videoUrl: string | null }
 export interface EventContact { at: string; whatsapp: string | null; email: string | null; consent: boolean; feedback: string | null; booth: string }
 export interface KioskActiveEvent {
-  id: string; name: string; description: string; imageUrl: string | null; startsAt: string; endsAt: string; freeEntry: boolean;
+  id: string; name: string; description: string; imageUrl: string | null; startsAt: string; endsAt: string; freeEntry: boolean; voucherOnly?: boolean;
   timerEnabled: boolean; sessionTimerMinutes: number; maxPhotos: number; hasGif: boolean; hasVideo: boolean;
   /** How many frames this event offers; > 0 = the picker lists only those. */
   frameCount: number;
   /** Look of this event (colours, texts, logo / cover / banner) laid over the booth's own while it is live. */
   branding: Record<string, string>;
   version: string;
+  settings?: Record<string, unknown>;
 }
 export interface EventFrameOption { id: string; name: string; orientation: string; eventOnly: boolean; imageUrl: string | null; slots: { x: number; y: number; w: number; h: number; rotation?: number }[]; canvasWidth: number; canvasHeight: number; outputPreset: string }
 export interface BoothDetail {

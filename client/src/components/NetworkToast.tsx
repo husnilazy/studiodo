@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useOfflineStore } from "@/lib/offlineStore";
 import { useBoothConfig } from "@/lib/boothConfigStore";
+import { useHashLocation } from "wouter/use-hash-location";
 
 interface ToastMessage {
   id: string;
@@ -21,6 +22,9 @@ export default function NetworkToast() {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const prevOnline = useRef<boolean | null>(null);
   const prevSyncing = useRef(false);
+  // Network news is for the crew: it is only shown on the start and admin screens, never over a customer's session.
+  const [location] = useHashLocation();
+  const quiet = !(location === "/" || location === "" || location.startsWith("/admin"));
   const pendingBeforeSync = useRef(0);
 
   const pushToast = (msg: Omit<ToastMessage, "id">) => {
@@ -83,7 +87,7 @@ export default function NetworkToast() {
   return (
     <div className="pointer-events-none fixed left-1/2 top-[5rem] z-[9999] flex -translate-x-1/2 flex-col items-center gap-2">
       <AnimatePresence mode="sync">
-        {toasts.map((toast) => (
+        {!quiet && toasts.map((toast) => (
           <motion.div
             key={toast.id}
             initial={{ opacity: 0, y: 20, scale: 0.92 }}

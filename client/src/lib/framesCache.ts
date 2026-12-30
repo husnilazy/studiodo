@@ -1,5 +1,5 @@
 import { api } from "./api";
-import { kvGet, kvPut } from "./offlineStore";
+import { frameImageKey, kvGet, kvPut } from "./offlineStore";
 
 // Frame list per orientation, kept in memory for the life of the kiosk window. The picker used to fetch it cold on every
 // visit and show a spinner each time; now the list is warmed in the background right after boot (see App.tsx) and the
@@ -10,10 +10,9 @@ import { kvGet, kvPut } from "./offlineStore";
 const cache = new Map<string, any[]>();
 const inFlight = new Map<string, Promise<any[]>>();
 
-const MAX_STORED_FRAMES = 24;
-const MAX_STORED_IMAGE_BYTES = 6 * 1024 * 1024;
+const MAX_STORED_FRAMES = 60;
+const MAX_STORED_IMAGE_BYTES = 15 * 1024 * 1024;
 const listKey = (orientation: string) => `frames:${orientation}`;
-const imageKey = (url: string) => `frame-img:${url}`;
 
 export function peekFrames(orientation: string): any[] | undefined {
   return cache.get(orientation);
@@ -25,12 +24,12 @@ async function storeOfflineCopy(orientation: string, frames: any[]) {
   for (const frame of stored) {
     const url = frame?.imageUrl;
     if (typeof url !== "string" || url.startsWith("data:") || url.startsWith("blob:")) continue;
-    if (await kvGet(imageKey(url))) continue; // already saved
+    if (await kvGet(frameImageKey(url))) continue; // already saved
     try {
       const res = await fetch(url, { mode: "cors" });
       if (!res.ok) continue;
       const blob = await res.blob();
-      if (blob.size <= MAX_STORED_IMAGE_BYTES) await kvPut(imageKey(url), blob);
+      if (blob.size <= MAX_STORED_IMAGE_BYTES) await kvPut(frameImageKey(url), blob);
     } catch {
       // one image that will not download must not stop the rest
     }
@@ -44,7 +43,7 @@ async function loadOfflineCopy(orientation: string): Promise<any[] | undefined> 
   return Promise.all(stored.map(async (frame) => {
     const url = frame?.imageUrl;
     if (typeof url !== "string") return frame;
-    const blob = await kvGet<Blob>(imageKey(url));
+    const blob = await kvGet<Blob>(frameImageKey(url));
     return blob ? { ...frame, imageUrl: URL.createObjectURL(blob) } : frame;
   }));
 }

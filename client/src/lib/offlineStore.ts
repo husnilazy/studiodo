@@ -28,6 +28,8 @@ export interface PendingSessionMeta {
   orientation: string;
   selectedExtras: { id: string; name: string; price: number }[];
   printQty?: number;
+  /** The event live when the guest started, so a session synced later still counts toward it. */
+  eventId?: string;
   /** Set the moment the server created the real session: a retry after a crash must not create a second one. */
   realId?: string;
   createdAt: number;
@@ -181,6 +183,8 @@ async function checkStorage() {
   } catch { /* not available: nothing to warn about */ }
 }
 
+export const frameImageKey = (url: string) => `frame-img:${url}`;
+
 // Offline copies of small things fetched while online (key/value, JSON or Blob).
 export async function kvGet<T>(key: string): Promise<T | undefined> {
   try { return (await runTx<{ key: string; value: T } | undefined>(STORE_KV, "readonly", (store) => store.get(key) as IDBRequest<{ key: string; value: T } | undefined>))?.value; } catch { return undefined; }
@@ -199,12 +203,29 @@ export function isOfflineSessionId(id: string | null | undefined): boolean {
   return !!id && id.startsWith("offline-");
 }
 
+/** Offline session ids already created on the server (offline id -> server id). */
+const syncedIds = new Map<string, string>();
+
+/** The id the server knows this session by, or null while it only exists on this computer. */
+export function serverSessionId(id: string): string | null {
+  return isOfflineSessionId(id) ? syncedIds.get(id) ?? null : id;
+}
+
+/** The id a gallery link must carry. The server creates a queued session under the same UUID, so a QR shown offline keeps working. */
+export function shareSessionId(id: string): string {
+  return syncedIds.get(id) ?? id.replace(/^offline-/, "");
+}
+
 export async function addPendingSession(meta: Omit<PendingSessionMeta, "createdAt">) {
   await queuePut(STORE_SESSIONS, { ...meta, createdAt: Date.now() });
   await refreshPendingCounts();
 }
 
+// Something queued after its offline session already reached the server goes straight under the server id.
+const queueId = (id: string) => syncedIds.get(id) ?? id;
+
 export async function addPendingPhoto(sessionId: string, slotIndex: number, blob: Blob) {
+  sessionId = queueId(sessionId);
   const entry: PendingPhoto = { id: crypto.randomUUID(), sessionId, slotIndex, blob, createdAt: Date.now() };
   await queuePut(STORE_PHOTOS, entry);
   void checkStorage();
@@ -214,23 +235,20 @@ export async function addPendingPhoto(sessionId: string, slotIndex: number, blob
 export async function addPendingStrip(sessionId: string, blob: Blob, shareUrl: string) {
   // put() overwrites any strip already queued for this session — only the
   // latest render (e.g. a retry after editing stickers) is worth keeping.
+  sessionId = queueId(sessionId);
   await queuePut(STORE_STRIPS, { sessionId, blob, shareUrl, createdAt: Date.now() });
   await refreshPendingCounts();
 }
 
 /**
- * Sends a small session update (frame choice, customer details, event-free mark) now when online; otherwise — or if the
- * request fails — keeps it in the queue so it reaches the server once the session exists there and the network is back.
- * Resolves true when it was sent, false when it was queued.
+ * Records a small session update (frame choice, customer details, event-free mark). It is written to the queue first and sent
+ * in the background, so a slow connection never holds the customer on a screen. Order is kept by the queue.
  */
-export async function sendSessionOp(sessionId: string, kind: PendingOpKind, payload: Record<string, unknown>): Promise<boolean> {
-  const run = () => (kind === "patch" ? api.patchSession(sessionId, payload) : kind === "eventFree" ? api.markEventFree(sessionId, payload.eventName as string | undefined) : api.updateCustomer(sessionId, payload as Parameters<typeof api.updateCustomer>[1]));
-  if (isBrowserOnline() && !isOfflineSessionId(sessionId)) {
-    try { await run(); return true; } catch (error) { console.warn("Perubahan sesi ditunda untuk sinkronisasi", kind, error); }
-  }
+export async function sendSessionOp(sessionId: string, kind: PendingOpKind, payload: Record<string, unknown>): Promise<void> {
+  sessionId = queueId(sessionId);
   await queuePut(STORE_OPS, { id: crypto.randomUUID(), sessionId, kind, payload, createdAt: Date.now() } satisfies PendingOp);
   await refreshPendingCounts();
-  return false;
+  if (isBrowserOnline()) void syncOfflineData();
 }
 
 // ─── Sync pending sessions/photos/strips when back online ──────────────────
@@ -240,6 +258,7 @@ export async function sendSessionOp(sessionId: string, kind: PendingOpKind, payl
 // the IndexedDB quota that photos/strips already need.
 
 let _syncing = false;
+let _syncAgain = false;
 
 // Per-record retry backoff. A record that keeps failing for a reason that won't fix itself (a misconfigured storage
 // target, a rejected file) used to be re-sent in full every 15s forever, hammering the server — with several photos
@@ -255,7 +274,7 @@ const noteFailure = (key: string) => {
 const noteSuccess = (key: string) => { retryState.delete(key); };
 
 export async function syncOfflineData() {
-  if (_syncing) return;
+  if (_syncing) { _syncAgain = true; return; }
   const { pendingSessionCount, pendingPhotoCount, pendingStripCount, pendingOpCount } = useOfflineStore.getState();
   // (a session kept only so late photos can be remapped has realId set and is not counted, but still gets its cleanup pass)
   if (pendingSessionCount === 0 && pendingPhotoCount === 0 && pendingStripCount === 0 && pendingOpCount === 0) {
@@ -273,17 +292,14 @@ export async function syncOfflineData() {
       if (meta.realId) continue; // already created on the server; only waiting for its cleanup pass below
       if (!dueForRetry(`s:${meta.offlineId}`)) continue;
       try {
-        const real = await api.createSession({ packageId: meta.packageId, orientation: meta.orientation, selectedExtras: meta.selectedExtras, printQty: meta.printQty, offline: true });
+        const real = await api.createSession({ packageId: meta.packageId, orientation: meta.orientation, selectedExtras: meta.selectedExtras, printQty: meta.printQty, offline: true, clientId: meta.offlineId.replace(/^offline-/, ""), startedAt: meta.createdAt, eventId: meta.eventId });
         if (!real?.id) continue;
         // Write the server id down FIRST: if the app dies right after this, the retry must not create a second session.
         meta.realId = real.id;
         await putRecord(STORE_SESSIONS, meta);
+        // The running session keeps its local id: swapping it mid-session restarted the camera under the customer's nose.
+        syncedIds.set(meta.offlineId, real.id);
         await remapSessionId(meta.offlineId, real.id);
-        // If this offline session is still the kiosk's active session (the customer hasn't finished yet), point it at the
-        // real id so later calls (customer save, additional print, strip upload) target a session that exists server-side.
-        if (useKioskSession.getState().sessionId === meta.offlineId) {
-          useKioskSession.getState().setSessionId(real.id);
-        }
       } catch (err) {
         noteFailure(`s:${meta.offlineId}`);
         console.warn("[offline-sync] Gagal membuat sesi server untuk", meta.offlineId, err);
@@ -295,8 +311,9 @@ export async function syncOfflineData() {
     //     pass, and the old record is dropped only when nothing references it any more (and it is not the active session).
     const created = (await getAllRecords<PendingSessionMeta>(STORE_SESSIONS)).filter((m) => m.realId);
     for (const meta of created) {
+      syncedIds.set(meta.offlineId, meta.realId!);
       await remapSessionId(meta.offlineId, meta.realId!);
-      if (useKioskSession.getState().sessionId === meta.offlineId) { useKioskSession.getState().setSessionId(meta.realId!); continue; }
+      if (useKioskSession.getState().sessionId === meta.offlineId) continue;
       if (Date.now() - meta.createdAt < 10 * 60_000) continue;
       const [photos, strips, ops] = await Promise.all([getAllRecords<PendingPhoto>(STORE_PHOTOS), getAllRecords<PendingStrip>(STORE_STRIPS), getAllRecords<PendingOp>(STORE_OPS)]);
       const stillUsed = photos.some((x) => x.sessionId === meta.offlineId) || strips.some((x) => x.sessionId === meta.offlineId) || ops.some((x) => x.sessionId === meta.offlineId);
@@ -356,6 +373,7 @@ export async function syncOfflineData() {
     await refreshPendingCounts();
     useOfflineStore.getState().setSyncInProgress(false);
     _syncing = false;
+    if (_syncAgain) { _syncAgain = false; void syncOfflineData(); }
   }
 }
 
@@ -397,6 +415,8 @@ export function startNetworkMonitor() {
   if (_monitorStarted) return;
   _monitorStarted = true;
 
+  // One slow answer is not "offline": the badge and toasts used to flap on every weak patch of venue internet.
+  let failedRounds = 0;
   const updateStatus = async (fromEvent?: "online" | "offline") => {
     if (fromEvent === "offline") {
       useOfflineStore.getState().setOnline(false);
@@ -408,7 +428,9 @@ export function startNetworkMonitor() {
       await new Promise((resolve) => setTimeout(resolve, PING_RETRY_MS));
       reachable = await pingServer();
     }
-    useOfflineStore.getState().setOnline(reachable);
+    failedRounds = reachable ? 0 : failedRounds + 1;
+    if (reachable && !useOfflineStore.getState().isOnline) retryState.clear(); // back online: send everything waiting now
+    if (reachable || failedRounds >= 2) useOfflineStore.getState().setOnline(reachable);
     if (reachable) void syncOfflineData();
   };
 

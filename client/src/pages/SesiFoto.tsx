@@ -10,7 +10,7 @@ import { loadImage, renderTemplate } from "@/lib/output";
 import { buildStillMedia, STILL_FRAME_MS } from "@/lib/stillMedia";
 import { getNextRoute } from "@/lib/kioskFlow";
 import { useTemplateLibrary } from "@/lib/templateStore";
-import { addPendingPhoto, isBrowserOnline, isOfflineSessionId } from "@/lib/offlineStore";
+import { addPendingPhoto, isBrowserOnline, serverSessionId } from "@/lib/offlineStore";
 import { encodeGifAsync, type GifFrame } from "@/lib/gifEncoder";
 import { prepareClipFrameStyle, drawClipFrame, pickClipCanvasSize } from "@/lib/clipFrame";
 import { ScreenLayoutBoundary } from "@/lib/screenBuilder/ScreenLayoutBoundary";
@@ -68,6 +68,16 @@ const SEGMENT_MAX_MS = CLIP_MAX_PRE_MS; // footage before the shot, at most
 const SEGMENT_TAIL_MS = CLIP_TAIL_MS;
 const VIDEO_MIN_MS = 8_000; // a short take is played twice so the video does not feel like a blink
 const COMPOSE_HARD_LIMIT_MS = 22_000; // the compose pass runs in real time, in the background
+const LIVE_VIEW_LOST_MS = 8_000; // no frame for this long (outside a shot) before saying anything
+
+/** Fetches one live-view frame off screen; false when the camera has none to give right now. */
+const loadFrame = (url: string) => new Promise<boolean>((resolve) => {
+  const image = new Image();
+  const timer = window.setTimeout(() => resolve(false), 3000);
+  image.onload = () => { window.clearTimeout(timer); resolve(true); };
+  image.onerror = () => { window.clearTimeout(timer); resolve(false); };
+  image.src = url;
+});
 
 const yieldToUi = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
@@ -291,7 +301,6 @@ export default function SesiFoto() {
     setLiveAspect(ratio);
   };
   const [capturing, setCapturing] = useState(false);
-  const liveViewFailStreakRef = useRef(0);
   const [remainingSeconds, setRemainingSeconds] = useState(eventTimerEnabled ? sessionTimerMinutes * 60 : 0);
   const storedTemplate = useTemplateLibrary((state) => state.templates.find((item) => item.id === selectedTemplateId));
   const template = selectedTemplateData ?? storedTemplate;
@@ -480,10 +489,17 @@ export default function SesiFoto() {
     if (isEditMode || !selectedPackage || !sessionId || cameraMode !== "tether") return;
     let cancelled = false;
 
+    let failures = 0;
+    let wasReady = false;
     const check = async () => {
+      if (captureLockRef.current) return; // the bridge is busy taking the picture: a slow answer here means nothing
       const result = await checkTetherBridge(config.tetherBridgeUrl);
-      if (cancelled) return;
+      if (cancelled || captureLockRef.current) return;
       const ok = Boolean(result.ok && result.digicamReachable && result.cameraConnected !== false);
+      // Once the camera has worked, one bad answer is noise; only three in a row take the screen away.
+      failures = ok ? 0 : failures + 1;
+      if (!ok && wasReady && failures < 3) return;
+      wasReady = ok;
       setCameraReady(ok);
       setCameraError(ok
         ? null
@@ -519,18 +535,30 @@ export default function SesiFoto() {
       void applyCameraPreset(bridgeUrl, useBoothConfig.getState().config.cameraPreset);
       setLiveViewStarting(false);
       let lastRestart = Date.now();
+      let lastFrameAt = Date.now();
       while (!controller.signal.aborted) {
-        // A feed that stopped (camera slept or re-connected, bridge watchdog, USB hiccup) does not come back by asking for
-        // more frames: live view has to be started again. Not awaited, so frames resume the moment it answers.
-        if (liveViewFailStreakRef.current >= 8 && Date.now() - lastRestart > 4000) {
-          lastRestart = Date.now();
-          void startTetherLiveView(bridgeUrl);
+        const url = `${bridgeUrl}/liveview.jpg?ts=${Date.now()}`;
+        // Load first, show only a frame that arrived: while the camera takes the picture it has no frames to give, and
+        // pointing the screen at a failing address blanked the monitor in the middle of every shot.
+        const ok = await loadFrame(url);
+        if (controller.signal.aborted) return;
+        const shooting = captureLockRef.current;
+        if (ok) {
+          lastFrameAt = Date.now();
+          setLiveViewUrl(url);
+          setLiveViewLost(false);
+        } else if (!shooting) {
+          const silentMs = Date.now() - lastFrameAt;
+          // A feed that stopped (camera slept or re-connected, bridge watchdog, USB hiccup) does not come back by asking for
+          // more frames: live view has to be started again. Not awaited, so frames resume the moment it answers.
+          if (silentMs > 4000 && Date.now() - lastRestart > 5000) {
+            lastRestart = Date.now();
+            void startTetherLiveView(bridgeUrl);
+          }
+          if (silentMs > LIVE_VIEW_LOST_MS) setLiveViewLost(true);
         }
-        setLiveViewUrl(`${bridgeUrl}/liveview.jpg?ts=${Date.now()}`);
-        // Back off once the feed is confirmed lost — no point hammering a
-        // dead bridge/camera at 140ms while waiting for it to come back.
-        const interval = liveViewFailStreakRef.current >= 8 ? 1000 : 140;
-        await new Promise((resolve) => window.setTimeout(resolve, interval));
+        if (shooting) lastFrameAt = Date.now(); // the pause around a shot never counts as a lost feed
+        await new Promise((resolve) => window.setTimeout(resolve, ok ? 90 : 250));
       }
     };
 
@@ -688,8 +716,9 @@ export default function SesiFoto() {
     setSyncingSlots((slots) => new Set(slots).add(slotJustCaptured));
     void (async () => {
       try {
-        if (isBrowserOnline() && !isOfflineSessionId(sessionId)) {
-          await api.uploadPhoto(sessionId, slotJustCaptured, blob);
+        const remoteId = serverSessionId(sessionId);
+        if (isBrowserOnline() && remoteId) {
+          await api.uploadPhoto(remoteId, slotJustCaptured, blob);
         } else {
           // Offline (or the session itself is a client-only "offline-" id
           // with nothing to upload to yet) — queue it now rather than
@@ -738,9 +767,10 @@ export default function SesiFoto() {
   // simultaneously (each in its own slot) for the single downloadable
   // video/GIF shown as the main result.
   const uploadSlotMediaResult = async (slotIndex: number, kind: "gif" | "video", blob: Blob) => {
-    if (!sessionId || !isBrowserOnline() || isOfflineSessionId(sessionId)) return;
+    const remoteId = sessionId && serverSessionId(sessionId);
+    if (!remoteId || !isBrowserOnline()) return;
     try {
-      const result = await api.uploadSlotMedia(sessionId, slotIndex, kind, blob);
+      const result = await api.uploadSlotMedia(remoteId, slotIndex, kind, blob);
       const url = result?.slotClipUrls?.[slotIndex];
       if (url) setSlotClipUrl(slotIndex, url);
     } catch (error) {
@@ -1295,10 +1325,11 @@ export default function SesiFoto() {
         if (localGifUrl) setMediaUrl(localGifUrl, "gif");
         if (localVideoUrl) setMediaUrl(localVideoUrl, "video");
       }
-      if (isBrowserOnline() && !isOfflineSessionId(sessionId)) {
+      const remoteId = serverSessionId(sessionId);
+      if (isBrowserOnline() && remoteId) {
         await Promise.all([
-          gifBlob ? api.uploadMedia(sessionId, "gif", gifBlob).catch((error) => console.error("Gagal upload GIF gabungan", error)) : null,
-          videoBlob ? api.uploadMedia(sessionId, "video", videoBlob).catch((error) => console.error("Gagal upload video gabungan", error)) : null,
+          gifBlob ? api.uploadMedia(remoteId, "gif", gifBlob).catch((error) => console.error("Gagal upload GIF gabungan", error)) : null,
+          videoBlob ? api.uploadMedia(remoteId, "video", videoBlob).catch((error) => console.error("Gagal upload video gabungan", error)) : null,
         ]);
       }
     } catch (error) {
@@ -1451,21 +1482,14 @@ export default function SesiFoto() {
             className={`h-full w-full ${fit === "cover" ? "object-cover" : "object-contain"}`}
             style={{ transform: liveTransform, transition: "transform 0.2s ease-out" }}
             onLoad={(event) => {
-              liveViewFailStreakRef.current = 0;
-              if (liveViewLost) setLiveViewLost(false);
               reportLiveAspect(event.currentTarget.naturalWidth, event.currentTarget.naturalHeight);
-            }}
-            onError={() => {
-              liveViewFailStreakRef.current += 1;
-              // A handful of consecutive failed frames (not just one — a single dropped frame during a poll is normal)
-              // means the feed is actually down, not just briefly busy.
-              if (liveViewFailStreakRef.current >= 8 && !liveViewLost) setLiveViewLost(true);
             }}
           />
           {liveViewLost && !cameraError && (
-            <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-black/70 text-center">
-              <div className="h-6 w-6 rounded-full border-2 border-white/20 border-t-amber-400 animate-spin" />
-              <p className="text-sm text-amber-200">Live view terputus, menyambung ulang...</p>
+            // A small note over the last picture, never a dark screen over the customer.
+            <div className="pointer-events-none absolute left-1/2 top-3 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full bg-black/65 px-4 py-1.5 text-xs text-white/90">
+              <span className="h-3 w-3 animate-spin rounded-full border-2 border-white/25 border-t-amber-300" />
+              Menunggu gambar kamera…
             </div>
           )}
         </div>

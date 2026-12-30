@@ -99,10 +99,10 @@ export function setKioskKey(key: string | null) {
 }
 
 export function clearKioskPairing() {
-  // Keep the device id: a newly issued key should bind to this same computer. The per-device secret belongs to the old
-  // key, so it goes away with it.
+  // Keep the device id: a newly issued key should bind to this same computer. The stored secret is deliberately left alone:
+  // every activation overwrites it, and deleting it from a window that holds an outdated copy used to destroy the secret the
+  // Admin window had just saved, so the booth asked for its key again and again.
   setKioskKey(null);
-  void setDeviceToken(null);
 }
 
 export function isKioskPaired(): boolean {
@@ -123,6 +123,16 @@ export async function initDeviceIdentity(): Promise<void> {
   } catch {
     // no Electron bridge: stay on the browser fallback
   }
+}
+
+/**
+ * Re-reads id + secret from the Electron main process. The Admin window can (re)activate this computer while the kiosk window is
+ * running, and each window only holds the copy it loaded at its own start. True when the secret actually changed.
+ */
+export async function refreshDeviceIdentity(): Promise<boolean> {
+  const before = identity?.token ?? null;
+  await initDeviceIdentity();
+  return (identity?.token ?? null) !== before;
 }
 
 /** The id this install sends with every kiosk request: the one bound at activation, else the hardware id, else a random one. */

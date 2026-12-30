@@ -1,7 +1,8 @@
+import { eventOverlay, type EventSettings } from "./eventSettings";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { api, getAdminToken, isViewOnlyAdmin, type KioskActiveEvent } from "./api";
-import { clearFramesCache } from "./framesCache";
+import { clearFramesCache, prefetchFrames } from "./framesCache";
 import { DEFAULT_KIOSK_FLOW, type KioskFlowConfig } from "./kioskFlow";
 import { LEGACY_ACCENTS, LEGACY_PALETTES, THEME_PRESETS, type ThemeMode } from "./themePresets";
 import { FONT_PAIRINGS, type FontPairingKey } from "./fontPairings";
@@ -84,6 +85,8 @@ export interface BoothConfig {
   eventStartAt: string;
   eventEndAt: string;
   eventFreeEntry: boolean;
+  eventVoucherOnly: boolean;
+  eventId: string;
   eventTimerEnabled: boolean;
   eventSessionTimerMinutes: number;
   eventMaxPhotosPerSession: number;
@@ -243,6 +246,8 @@ const DEFAULT_CONFIG: BoothConfig = {
   eventStartAt: "",
   eventEndAt: "",
   eventFreeEntry: true,
+  eventVoucherOnly: false,
+  eventId: "",
   eventTimerEnabled: true,
   eventSessionTimerMinutes: 5,
   eventMaxPhotosPerSession: 0,
@@ -479,7 +484,7 @@ export type ConfigSyncState = { status: "idle" | "saving" | "saved" | "error"; m
 export const useConfigSync = create<ConfigSyncState>(() => ({ status: "idle" }));
 
 // The event fields come from the server per booth and are never written back as the tenant's own settings.
-const EVENT_SERVER_KEYS = new Set<string>(["eventEnabled", "eventName", "eventDescription", "eventImageUrl", "eventStartAt", "eventEndAt", "eventFreeEntry", "eventTimerEnabled", "eventSessionTimerMinutes", "eventMaxPhotosPerSession", "eventHasGif", "eventHasVideo", "eventRequired", "eventFramesOnly"]);
+const EVENT_SERVER_KEYS = new Set<string>(["eventEnabled", "eventId", "eventName", "eventDescription", "eventImageUrl", "eventStartAt", "eventEndAt", "eventFreeEntry", "eventVoucherOnly", "eventTimerEnabled", "eventSessionTimerMinutes", "eventMaxPhotosPerSession", "eventHasGif", "eventHasVideo", "eventRequired", "eventFramesOnly"]);
 
 // An event brings its own look (colours, texts, logo / cover / banner). Which settings it overrode is remembered on this device, so
 // that when the event ends — even while the app was closed — exactly those settings go back to the booth's normal design.
@@ -506,22 +511,27 @@ let lastEventKey: string | undefined;
 function eventPatch(event: KioskActiveEvent | null | undefined, boothMode: unknown, base: Record<string, unknown> = {}): Partial<BoothConfig> {
   // The frame list depends on which event is live, so a change drops the cached list (the next picker visit reloads it).
   const key = eventKey(event, boothMode);
-  if (lastEventKey !== undefined && lastEventKey !== key) clearFramesCache();
+  if (lastEventKey !== undefined && lastEventKey !== key) {
+    clearFramesCache();
+    window.setTimeout(prefetchFrames, 0); // save the event's frames now, while there is a connection
+  }
   lastEventKey = key;
 
   const branding = (event?.branding ?? {}) as Record<string, string>;
+  const defaults = DEFAULT_CONFIG as unknown as Record<string, unknown>;
+  const overlay = { ...eventOverlay((event?.settings ?? {}) as EventSettings, base, defaults), ...branding };
   const patch: Record<string, unknown> = {};
-  for (const k of readBrandingKeys()) if (!(k in branding) && !(k in base)) patch[k] = (DEFAULT_CONFIG as unknown as Record<string, unknown>)[k];
-  Object.assign(patch, branding);
-  writeBrandingKeys(Object.keys(branding));
-  eventBrandingKeys = new Set(Object.keys(branding));
+  for (const k of readBrandingKeys()) if (!(k in overlay) && !(k in base)) patch[k] = defaults[k];
+  Object.assign(patch, overlay);
+  writeBrandingKeys(Object.keys(overlay));
+  eventBrandingKeys = new Set(Object.keys(overlay));
 
-  if (!event) return { ...patch, eventEnabled: false, eventRequired: boothMode === "event_only", eventFramesOnly: false } as Partial<BoothConfig>;
+  if (!event) return { ...patch, eventEnabled: false, eventRequired: boothMode === "event_only", eventFramesOnly: false, eventVoucherOnly: false, eventId: "" } as Partial<BoothConfig>;
   return {
     ...patch,
     eventEnabled: true, eventRequired: false, eventFramesOnly: (event.frameCount ?? 0) > 0,
-    eventName: event.name, eventDescription: event.description, eventImageUrl: event.imageUrl,
-    eventStartAt: event.startsAt, eventEndAt: event.endsAt, eventFreeEntry: event.freeEntry,
+    eventId: event.id, eventName: event.name, eventDescription: event.description, eventImageUrl: event.imageUrl,
+    eventStartAt: event.startsAt, eventEndAt: event.endsAt, eventFreeEntry: event.freeEntry, eventVoucherOnly: event.voucherOnly === true,
     eventTimerEnabled: event.timerEnabled, eventSessionTimerMinutes: event.sessionTimerMinutes, eventMaxPhotosPerSession: event.maxPhotos,
     eventHasGif: event.hasGif, eventHasVideo: event.hasVideo,
   } as Partial<BoothConfig>;

@@ -1,4 +1,7 @@
+import { KIOSK_STYLES, KIOSK_STYLE_IDS } from "@/lib/kioskStyles";
+import { FONT_PAIRINGS } from "@/lib/fontPairings";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { readCodeFile } from "@/lib/codeImport";
 import { api, type EventForm, type EventFrameOption, type EventItem, type EventState, type EventStats } from "@/lib/api";
 import { fileToDataUrl } from "@/lib/imageDownscale";
 import { OUTPUT_PRESETS, orientCanvas, presetSize, type LocalTemplate, type OutputPreset } from "@/lib/templateStore";
@@ -27,8 +30,8 @@ const STATE_STYLE: Record<EventState, { label: string; chip: string }> = {
 };
 
 const emptyForm = (): EventForm => ({
-  name: "", description: "", enabled: true, startsAt: null, endsAt: null, freeEntry: true, timerEnabled: true, sessionTimerMinutes: 5,
-  maxPhotos: 0, hasGif: false, hasVideo: true, sessionCap: null, kioskKeyIds: [], frameIds: [], revertToStandard: false, branding: {}, imageUrl: undefined,
+  name: "", description: "", enabled: true, startsAt: null, endsAt: null, freeEntry: true, voucherOnly: false, extraPrintPrice: null, extraPrintMax: 5, timerEnabled: true, sessionTimerMinutes: 5,
+  maxPhotos: 0, hasGif: false, hasVideo: true, sessionCap: null, kioskKeyIds: [], frameIds: [], revertToStandard: false, branding: {}, settings: {}, imageUrl: undefined,
 });
 
 function StateChip({ state }: { state: EventState }) {
@@ -57,7 +60,7 @@ function EventDashboard({ event, boothNames, onBack, onEdit }: { event: EventIte
   const [stats, setStats] = useState<EventStats | null>(null);
   const [error, setError] = useState("");
   const [exporting, setExporting] = useState(false);
-  const [tab, setTab] = useState<"summary" | "gallery">("summary");
+  const [tab, setTab] = useState<"summary" | "gallery" | "vouchers">("summary");
 
   const load = useCallback(() => {
     api.getEventStats(event.id).then((r) => { if (r) { setStats(r); setError(""); } }).catch((e) => setError(e instanceof Error ? e.message : "Gagal memuat dashboard event"));
@@ -106,7 +109,7 @@ function EventDashboard({ event, boothNames, onBack, onEdit }: { event: EventIte
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-3"><h2 className="font-display text-2xl font-semibold">{e.name}</h2><StateChip state={e.state} /></div>
           <p className="mt-1 text-sm text-fg/55">
-            {when(e.startsAt) || "Tanpa batas mulai"} → {when(e.endsAt) || "tanpa batas selesai"} · {boothList} · {e.freeEntry ? "Gratis untuk tamu" : "Berbayar normal"}
+            {when(e.startsAt) || "Tanpa batas mulai"} → {when(e.endsAt) || "tanpa batas selesai"} · {boothList} · {e.freeEntry ? "Gratis untuk tamu" : e.voucherOnly ? "Masuk pakai voucher" : "Berbayar normal"}
           </p>
         </div>
         <div className="flex gap-2">
@@ -116,12 +119,13 @@ function EventDashboard({ event, boothNames, onBack, onEdit }: { event: EventIte
       </div>
 
       <nav className="flex gap-1 rounded-full border border-fg/10 bg-fg/[0.05] p-1" aria-label="Tampilan event">
-        {([["summary", "Ringkasan"], ["gallery", "Galeri & cetak"]] as const).map(([id, label]) => (
+        {([["summary", "Ringkasan"], ["gallery", "Galeri & cetak"], ["vouchers", "Voucher"]] as const).map(([id, label]) => (
           <button key={id} type="button" onClick={() => setTab(id)} className={`flex-1 rounded-full px-4 py-2 text-sm font-semibold transition ${tab === id ? "bg-accent text-white shadow-md shadow-accent/25" : "text-fg/55 hover:text-fg"}`}>{label}</button>
         ))}
       </nav>
 
       {tab === "gallery" && <EventGallery eventId={event.id} />}
+      {tab === "vouchers" && <EventVouchers event={e} />}
       {tab === "summary" && error && <p role="alert" className="text-sm text-red-400">{error}</p>}
       {tab === "summary" && !stats && !error && <p className="py-12 text-center text-fg/40">Memuat dashboard…</p>}
 
@@ -191,6 +195,107 @@ function EventDashboard({ event, boothNames, onBack, onEdit }: { event: EventIte
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Entry vouchers of one event
+// ---------------------------------------------------------------------------------------------------------------------
+
+type EventVoucher = { id: string; code: string; usedCount: number; maxUses: number | null; active: boolean };
+
+function EventVouchers({ event }: { event: EventItem }) {
+  const [items, setItems] = useState<EventVoucher[]>([]);
+  const [codes, setCodes] = useState("");
+  const [count, setCount] = useState(20);
+  const [prefix, setPrefix] = useState("EVENT");
+  const [maxUses, setMaxUses] = useState(1);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+
+  const load = useCallback(() => {
+    api.getEventVouchers(event.id).then((r) => setItems(r?.items ?? [])).catch((e) => setMessage(e instanceof Error ? e.message : "Gagal memuat voucher"));
+  }, [event.id]);
+  useEffect(() => { load(); }, [load]);
+
+  const run = async (action: () => Promise<string>) => {
+    setBusy(true); setMessage("");
+    try { setMessage(await action()); load(); }
+    catch (e) { setMessage(e instanceof Error ? e.message : "Gagal menyimpan voucher"); }
+    finally { setBusy(false); }
+  };
+  // One code per line; commas, semicolons and tabs (a pasted spreadsheet) separate too. Spaces stay part of a code.
+  const manual = codes.split(/[\n\r,;\t]+/).map((c) => c.trim()).filter(Boolean);
+  // A file only fills the box: the operator sees what was read before anything is saved.
+  const importFile = (file: File | undefined) => file && run(async () => {
+    const r = await readCodeFile(file);
+    if (r.codes.length === 0) return "Tidak ada kode di file itu.";
+    setCodes(r.codes.join("\n"));
+    return `${r.codes.length} kode dibaca dari ${file.name}${r.column ? ` (${r.column})` : ""}. Periksa daftarnya, lalu klik Simpan.`;
+  });
+  const addManual = () => run(async () => {
+    let added = 0;
+    const skipped: string[] = [];
+    for (let at = 0; at < manual.length; at += 2000) { // the server takes 2000 at a time
+      const r = await api.addEventVouchers(event.id, { codes: manual.slice(at, at + 2000), maxUses });
+      added += r?.added ?? 0;
+      skipped.push(...(r?.skipped ?? []));
+    }
+    setCodes("");
+    return `${added} kode disimpan.${skipped.length ? ` ${skipped.length} dilewati karena sudah ada: ${skipped.slice(0, 10).join(", ")}${skipped.length > 10 ? "…" : ""}` : ""}`;
+  });
+  const generate = () => run(async () => `${(await api.addEventVouchers(event.id, { count, prefix, maxUses }))?.added ?? 0} voucher gratis dibuat.`);
+  const download = () => {
+    const url = URL.createObjectURL(new Blob([["kode,terpakai,maksimal", ...items.map((v) => `"${v.code.replace(/"/g, '""')}",${v.usedCount},${v.maxUses ?? ""}`)].join("\r\n")], { type: "text/csv;charset=utf-8" }));
+    const a = document.createElement("a");
+    a.href = url; a.download = `voucher-${event.name.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}.csv`; a.click();
+    URL.revokeObjectURL(url);
+  };
+  const field = "mt-1 w-full rounded-xl border border-fg/15 bg-surface px-3 py-2 text-sm text-fg";
+
+  return (
+    <div className="space-y-4">
+      {!event.voucherOnly && <p className="rounded-xl bg-amber-400/15 px-4 py-3 text-sm text-fg/70">Event ini belum memakai voucher sebagai cara masuk. Ubah lewat "Atur event" → Cara tamu masuk → Voucher event.</p>}
+      <label className="block text-sm text-fg/60">Berapa kali tiap kode bisa dipakai
+        <input className={`${field} max-w-[160px]`} type="number" min={1} value={maxUses} onChange={(e) => setMaxUses(Math.max(1, Number(e.target.value) || 1))} />
+      </label>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <div className={panel}>
+          <h3 className="font-semibold">Masukkan kode sendiri</h3>
+          <p className="mt-1 text-xs text-fg/50">Untuk tiket yang sudah dicetak penyelenggara. Tempel banyak sekaligus (satu kode per baris), atau ambil dari file CSV / Excel (.xlsx) dengan kolom berjudul "Kode".</p>
+          <input type="file" accept=".csv,.txt,.xlsx,.xls" disabled={busy} aria-label="Impor file kode voucher" className="mt-3 block w-full text-sm text-fg/60 file:mr-3 file:rounded-xl file:border-0 file:bg-fg/10 file:px-4 file:py-2 file:text-sm file:font-semibold file:text-fg" onChange={(e) => { void importFile(e.target.files?.[0]); e.target.value = ""; }} />
+          <textarea className={`${field} h-40 font-mono uppercase`} value={codes} onChange={(e) => setCodes(e.target.value)} aria-label="Kode voucher" placeholder={"001234\n001235\nPANITIA-07"} />
+          <button type="button" onClick={() => void addManual()} disabled={busy || manual.length === 0} className="mt-3 rounded-xl bg-accent px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">Simpan {manual.length || ""} kode</button>
+        </div>
+        <div className={panel}>
+          <h3 className="font-semibold">Buat kode otomatis</h3>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="text-sm text-fg/60">Jumlah<input className={field} type="number" min={1} max={2000} value={count} onChange={(e) => setCount(Math.max(1, Math.min(2000, Number(e.target.value) || 1)))} /></label>
+            <label className="text-sm text-fg/60">Awalan<input className={`${field} uppercase`} value={prefix} maxLength={16} onChange={(e) => setPrefix(e.target.value)} /></label>
+          </div>
+          <button type="button" onClick={() => void generate()} disabled={busy} className="mt-3 rounded-xl bg-accent px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">Buat voucher gratis</button>
+        </div>
+      </div>
+      {message && <p role="status" className="text-sm text-fg/70">{message}</p>}
+      <div className={panel}>
+        <div className="flex items-center justify-between">
+          <h3 className="font-semibold">{items.length} kode · {items.filter((v) => v.usedCount > 0).length} sudah dipakai</h3>
+          <button type="button" onClick={download} disabled={items.length === 0} className="rounded-xl border border-fg/15 px-3 py-1.5 text-sm disabled:opacity-50">Unduh CSV</button>
+        </div>
+        {items.length === 0 ? <p className="mt-6 text-center text-sm text-fg/40">Belum ada voucher untuk event ini.</p> : (
+          <ul className="mt-3 grid max-h-96 gap-2 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
+            {items.map((v) => (
+              <li key={v.id} className="flex items-center justify-between gap-2 rounded-xl bg-fg/[0.05] px-3 py-2 text-sm">
+                <span className="truncate font-mono">{v.code}</span>
+                {v.usedCount > 0
+                  ? <span className="shrink-0 text-xs text-fg/50">dipakai {v.usedCount}/{v.maxUses ?? "∞"}</span>
+                  : <button type="button" disabled={busy} onClick={() => void run(async () => { await api.deleteEventVoucher(event.id, v.id); return `Kode ${v.code} dihapus.`; })} className="shrink-0 text-xs text-red-400">Hapus</button>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </div>
   );
 }
@@ -309,6 +414,80 @@ function BrandingSection({ branding, onChange }: { branding: Record<string, stri
           <p className="mt-1.5 text-[11px] text-fg/40">Perkiraan saja; tata letak asli mengikuti gaya kiosk.</p>
         </div>
       </div>
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Look and session mode of one event
+// ---------------------------------------------------------------------------------------------------------------------
+
+type Choice = { key: string; label: string; options: [string | number | boolean, string][] };
+const onOff: [boolean, string][] = [[true, "Aktif"], [false, "Mati"]];
+
+const LOOK_CHOICES: Choice[] = [
+  { key: "kioskStyle", label: "Gaya kiosk", options: KIOSK_STYLE_IDS.map((id) => [id, KIOSK_STYLES[id].label]) },
+  { key: "idleLayout", label: "Tata letak layar awal", options: [["center", "Tengah"], ["left", "Kiri"], ["fullbleed", "Gambar penuh"], ["split", "Dua kolom"]] },
+  { key: "packageLayout", label: "Tata letak paket", options: [["grid", "Kotak"], ["list", "Daftar"], ["carousel", "Geser"]] },
+  { key: "captureLayout", label: "Tata letak sesi foto", options: [["panels", "Dengan panel"], ["fullscreen", "Kamera penuh"]] },
+  { key: "fontPairing", label: "Huruf", options: Object.entries(FONT_PAIRINGS).map(([id, f]) => [id, f.label]) },
+  { key: "buttonStyle", label: "Bentuk tombol", options: [["rounded", "Membulat"], ["pill", "Kapsul"], ["square", "Kotak"]] },
+  { key: "buttonSize", label: "Ukuran tombol", options: [["small", "Kecil"], ["medium", "Sedang"], ["large", "Besar"]] },
+  { key: "animationsEnabled", label: "Animasi", options: onOff },
+];
+const SESSION_CHOICES: Choice[] = [
+  { key: "countdownSeconds", label: "Hitung mundur", options: [1, 2, 3, 5, 7, 10].map((n) => [n, `${n} detik`]) },
+  { key: "autoCaptureEnabled", label: "Jepret otomatis berurutan", options: onOff },
+  { key: "beepEnabled", label: "Bunyi hitung mundur", options: onOff },
+  { key: "autoPrintEnabled", label: "Cetak otomatis", options: onOff },
+  { key: "printCopies", label: "Jumlah cetak per sesi", options: [1, 2, 3, 4, 5].map((n) => [n, `${n} lembar`]) },
+];
+const FEATURE_CHOICES: [string, string][] = [
+  ["retake", "Ulangi foto"], ["filters", "Filter"], ["stickers", "Stiker"], ["advancedPhotoEditor", "Edit foto lanjutan"], ["frameChoice", "Pilih frame"],
+  ["orientationChoice", "Pilih orientasi"], ["tutorialEnabled", "Tutorial"], ["customerForm", "Form data tamu"], ["socialConsentPopup", "Izin unggah ke medsos"],
+  ["print", "Tombol cetak"], ["shareQr", "QR galeri"], ["download", "Tombol unduh"], ["resultBrand", "Logo di atas QR"],
+];
+
+function LookAndModeSection({ settings, onChange }: { settings: Record<string, unknown>; onChange: (s: Record<string, unknown>) => void }) {
+  const features = (settings.features ?? {}) as Record<string, boolean>;
+  const pick = (target: Record<string, unknown>, choice: Choice, write: (next: Record<string, unknown>) => void) => (
+    <label key={choice.key} className="text-sm text-fg/60">{choice.label}
+      <select
+        className={inputClass}
+        value={target[choice.key] === undefined ? "" : String(target[choice.key])}
+        onChange={(e) => {
+          const next = { ...target };
+          const found = choice.options.find(([value]) => String(value) === e.target.value);
+          if (found) next[choice.key] = found[0]; else delete next[choice.key];
+          write(next);
+        }}
+      >
+        <option value="">Ikuti booth</option>
+        {choice.options.map(([value, label]) => <option key={String(value)} value={String(value)}>{label}</option>)}
+      </select>
+    </label>
+  );
+  const writeFeatures = (next: Record<string, unknown>) => {
+    const rest = { ...settings };
+    if (Object.keys(next).length) rest.features = next; else delete rest.features;
+    onChange(rest);
+  };
+
+  return (
+    <section>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h4 className="font-semibold">Tampilan & mode sesi</h4>
+          <p className="text-xs text-fg/50">Berlaku hanya selama event di booth-nya, lalu kembali sendiri. Memilih gaya kiosk menggantikan warna, latar, dan desain layar khusus booth; warna di "Branding khusus event" tetap menang.</p>
+        </div>
+        {Object.keys(settings).length > 0 && <button type="button" onClick={() => onChange({})} className="shrink-0 rounded-lg border border-fg/15 px-3 py-1.5 text-xs">Ikuti booth semua</button>}
+      </div>
+      <p className="mt-3 text-xs font-semibold uppercase tracking-wide text-fg/45">Tampilan</p>
+      <div className="mt-1 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{LOOK_CHOICES.map((c) => pick(settings, c, onChange))}</div>
+      <p className="mt-4 text-xs font-semibold uppercase tracking-wide text-fg/45">Mode sesi</p>
+      <div className="mt-1 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{SESSION_CHOICES.map((c) => pick(settings, c, onChange))}</div>
+      <p className="mt-4 text-xs font-semibold uppercase tracking-wide text-fg/45">Fitur untuk tamu</p>
+      <div className="mt-1 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{FEATURE_CHOICES.map(([key, label]) => pick(features, { key, label, options: onOff }, writeFeatures))}</div>
     </section>
   );
 }
@@ -500,12 +679,30 @@ function EventEditor({ event, booths, onClose, onSaved }: { event: EventItem | n
             )}
           </section>
 
+          <LookAndModeSection settings={form.settings ?? {}} onChange={(s) => set("settings", s)} />
+
           <BrandingSection branding={form.branding} onChange={(b) => set("branding", b)} />
 
           <section>
             <h4 className="font-semibold">Aturan sesi saat event berlangsung</h4>
+            <div className="mt-3 grid gap-3 sm:grid-cols-3">
+              <label className="text-sm text-fg/60">Cara tamu masuk
+                <select className={inputClass} value={form.freeEntry ? "free" : form.voucherOnly ? "voucher" : "paid"} onChange={(e) => { set("freeEntry", e.target.value === "free"); set("voucherOnly", e.target.value === "voucher"); }}>
+                  <option value="free">Gratis</option>
+                  <option value="voucher">Voucher event</option>
+                  <option value="paid">Bayar (harga paket booth)</option>
+                </select>
+                <span className="text-[11px] text-fg/40">Kode voucher diatur di tab Voucher pada dashboard event.</span>
+              </label>
+              <label className="text-sm text-fg/60">Harga tambah cetak (Rp/lembar)
+                <input className={inputClass} type="number" min={0} step={1000} value={form.extraPrintPrice ?? ""} onChange={(e) => set("extraPrintPrice", e.target.value === "" ? null : Math.max(0, Math.round(Number(e.target.value) || 0)))} placeholder="Ikut pengaturan booth" />
+                <span className="text-[11px] text-fg/40">Kosong = ikut booth · 0 = tidak dijual</span>
+              </label>
+              <label className="text-sm text-fg/60">Maks. tambahan lembar
+                <input className={inputClass} type="number" min={1} max={20} disabled={form.extraPrintPrice === null} value={form.extraPrintMax} onChange={(e) => set("extraPrintMax", Math.max(1, Math.min(20, Number(e.target.value) || 1)))} />
+              </label>
+            </div>
             <div className="mt-3 grid gap-2 sm:grid-cols-2">
-              {check("freeEntry", "Gratis untuk tamu", "Sesi tidak perlu bayar. Matikan kalau event tetap memakai harga normal.")}
               {check("timerEnabled", "Batasi waktu per sesi")}
               {check("hasVideo", "Rekam video")}
               {check("hasGif", "Rekam GIF")}

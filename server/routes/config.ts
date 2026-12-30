@@ -6,7 +6,7 @@ import { testXenditQris } from "../lib/xenditBilling.js";
 import { logEvent } from "../lib/platformEvents.js";
 import { loadPlatformDoku } from "../lib/platformDoku.js";
 import { loadBoothSettings } from "../lib/boothSettings.js";
-import { eventForKiosk, getBoothMode, loadEventFrameIds, resolveActiveEvent } from "../lib/events.js";
+import { eventForKiosk, eventPrintConfig, getBoothMode, loadEventFrameIds, resolveActiveEvent } from "../lib/events.js";
 import { getEffectivePolicy, unsettledAmount } from "../lib/qrisBalance.js";
 import { isUsable, loadGateway } from "../lib/gateways.js";
 import { and, eq, isNull, sql } from "drizzle-orm";
@@ -687,12 +687,19 @@ configRouter.get("/printing", requireAnyAuth, async (req, res) => {
     price: tenantSettings.additionalPrintPrice,
     max: tenantSettings.additionalPrintMax,
   }).from(tenantSettings).where(eq(tenantSettings.tenantId, req.tenantId!));
-  res.json({
+  const base = {
     enabled: config?.enabled ?? true,
     label: config?.label ?? "Tambah print 4R",
     price: Number(config?.price ?? 15000),
     max: config?.max ?? 5,
-  });
+  };
+  // An event may sell extra prints at its own price: the session's event if it names one, else the one live on this booth.
+  const sessionId = typeof req.query.sessionId === "string" && /^[0-9a-f-]{36}$/i.test(req.query.sessionId) ? req.query.sessionId : null;
+  const [own] = sessionId
+    ? await db.select({ extraPrintPrice: events.extraPrintPrice, extraPrintMax: events.extraPrintMax }).from(sessions).innerJoin(events, eq(events.id, sessions.eventId)).where(and(eq(sessions.id, sessionId), eq(sessions.tenantId, req.tenantId!)))
+    : [];
+  const event = own ?? (req.kioskKeyId ? await resolveActiveEvent(req.tenantId!, req.kioskKeyId) : null);
+  res.json(eventPrintConfig(base, event));
 });
 
 configRouter.patch("/printing", requireAdminAuth, async (req, res) => {

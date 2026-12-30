@@ -20,7 +20,7 @@ import { buildStickerAssets, useEmojiVersion } from "@/lib/builtinStickers";
 import VirtualKeyboard from "@/components/VirtualKeyboard";
 import { useKeyboardAvoid } from "@/lib/useKeyboardAvoid";
 import { Icon } from "@/components/kiosk/Icons";
-import { sendSessionOp, addPendingStrip, cachePublicBaseUrl, isBrowserOnline, isOfflineSessionId, readCachedPublicBaseUrl } from "@/lib/offlineStore";
+import { sendSessionOp, addPendingStrip, cachePublicBaseUrl, isBrowserOnline, readCachedPublicBaseUrl, serverSessionId, shareSessionId, syncOfflineData } from "@/lib/offlineStore";
 import { ScreenLayoutBoundary } from "@/lib/screenBuilder/ScreenLayoutBoundary";
 import { usePositionableContext } from "@/lib/screenBuilder/PositionableContext";
 import Positionable from "@/components/Positionable";
@@ -185,7 +185,7 @@ export default function Hasil() {
   const [freeLayout] = useState(() => Boolean(useBoothConfig.getState().config.resultDesign?.enabled));
 
   useEffect(() => {
-    api.getPrintingConfig().then((result) => setAdditionalPrintConfig(result ?? null)).catch(() => setAdditionalPrintConfig(null));
+    api.getPrintingConfig(sessionId ? serverSessionId(sessionId) ?? undefined : undefined).then((result) => setAdditionalPrintConfig(result ?? null)).catch(() => setAdditionalPrintConfig(null));
     return () => { if (additionalPollRef.current) clearInterval(additionalPollRef.current); };
   }, []);
 
@@ -203,7 +203,7 @@ export default function Hasil() {
     const poll = async () => {
       if (cancelled) return;
       try {
-        const data = await api.getPublicSession(sessionId);
+        const data = await api.getPublicSession(serverSessionId(sessionId) ?? sessionId);
         const urls = [data?.gifUrl, data?.videoUrl].filter(Boolean) as string[];
         if (urls.length > 0) {
           if (!cancelled) {
@@ -263,9 +263,10 @@ export default function Hasil() {
         const localUrl = `${URL.createObjectURL(blob)}#clip.video`;
         setStopMotionUrl(localUrl);
         setStopMotionState("done");
-        if (isBrowserOnline() && !isOfflineSessionId(sessionId)) {
+        const remoteId = serverSessionId(sessionId);
+        if (isBrowserOnline() && remoteId) {
           try {
-            const result = await api.uploadMedia(sessionId, "stopmotion", blob);
+            const result = await api.uploadMedia(remoteId, "stopmotion", blob);
             if (result?.stopMotionUrl) setStopMotionUrl(result.stopMotionUrl);
           } catch (error) {
             console.error("Gagal upload video stop motion", error);
@@ -292,9 +293,17 @@ export default function Hasil() {
     setUploadStatus("pending");
     (async () => {
       const canvas = canvasRef.current!;
+      let framed = false;
       if (template) {
-        await renderTemplate(photoUrls, template, canvas, photoStickers, stickerAssets, filter, templatePhotoMap, colorCorrection, outputMirrored, photoEdits);
-      } else {
+        try {
+          await renderTemplate(photoUrls, template, canvas, photoStickers, stickerAssets, filter, templatePhotoMap, colorCorrection, outputMirrored, photoEdits);
+          framed = true;
+        } catch (error) {
+          // The guest still gets a print: without this the result screen waited forever on a frame that could not load.
+          console.error("Frame gagal dimuat, hasil dibuat tanpa frame", error);
+        }
+      }
+      if (!framed) {
         await renderPhotoStrip(photoUrls, canvas, { accentColor: config.accentColor, stripLayout: config.stripLayout, stripTemplate: config.stripTemplate, outputPreset, filter, mirror: outputMirrored, photoEdits });
         await drawStickers(canvas, photoStickers, stickerAssets);
       }
@@ -307,7 +316,7 @@ export default function Hasil() {
       // qr.studiodo.id instead of the kiosk's own origin) and can be slow
       // (a cold-started database can take several seconds to answer), which
       // used to leave the QR canvas blank the whole time it was in flight.
-      const originShareUrl = `${window.location.origin}/#/share/${sessionId}`;
+      const originShareUrl = `${window.location.origin}/#/share/${shareSessionId(sessionId)}`;
       setShareUrl(originShareUrl);
       if (qrCanvasRef.current) {
         QRCode.toCanvas(qrCanvasRef.current, originShareUrl, { width: 220, margin: 1, color: { dark: "#000000", light: "#ffffff" } }).catch((error) => console.error("Gagal render QR code", error));
@@ -323,11 +332,12 @@ export default function Hasil() {
       const withTimeout = <T,>(promise: Promise<T>, ms: number, fallback: T): Promise<T> =>
         Promise.race([promise, new Promise<T>((resolve) => window.setTimeout(() => resolve(fallback), ms))]);
 
-      const publicConfig = await withTimeout(api.getPublicConfig(sessionId).catch(() => undefined), 4000, undefined);
+      const remoteId = serverSessionId(sessionId);
+      const publicConfig = remoteId ? await withTimeout(api.getPublicConfig(remoteId).catch(() => undefined), 4000, undefined) : undefined;
       if (publicConfig?.baseUrl) cachePublicBaseUrl(publicConfig.baseUrl);
       // Offline: the last known public address, never "file://" (a QR to it can never open anywhere).
       const publicBaseUrl = publicConfig?.baseUrl || readCachedPublicBaseUrl() || window.location.origin;
-      const localShareUrl = `${publicBaseUrl}/#/share/${sessionId}`;
+      const localShareUrl = `${publicBaseUrl}/#/share/${shareSessionId(sessionId)}`;
       if (localShareUrl !== originShareUrl) {
         setShareUrl(localShareUrl);
         if (qrCanvasRef.current) {
@@ -335,16 +345,16 @@ export default function Hasil() {
         }
       }
 
-      if (isBrowserOnline() && !isOfflineSessionId(sessionId)) {
+      if (isBrowserOnline() && remoteId) {
         try {
           const stripBlob = await canvasToJpegBlob(canvas);
-          const stripSession = await withTimeout(api.uploadStrip(sessionId, stripBlob), 15000, undefined);
+          const stripSession = await withTimeout(api.uploadStrip(remoteId, stripBlob), 15000, undefined);
           if (!stripSession) throw new Error("Upload strip timeout/gagal");
           // shareUrl is NOT sent — the server always computes it from its own
           // PUBLIC_BASE_URL, since a client-side guess (window.location.origin)
           // is "file://" inside a packaged Electron kiosk and would otherwise
           // get persisted as the session's permanent (broken) share link.
-          const finalized = await withTimeout(api.finalizeSession(sessionId, { stripUrl: stripSession.stripUrl }), 10000, undefined);
+          const finalized = await withTimeout(api.finalizeSession(remoteId, { stripUrl: stripSession.stripUrl }), 10000, undefined);
           const finalShareUrl = finalized?.shareUrl ?? localShareUrl;
           setShareUrl(finalShareUrl);
           setDriveShareUrl(finalized?.driveFolderUrl ?? finalized?.driveLinks?.folderUrl ?? null);
@@ -455,7 +465,11 @@ export default function Hasil() {
       if (window.studiodo?.printImage) {
         // Let the overlay paint before the heavy canvas render starts, otherwise it freezes on the old screen.
         await new Promise<void>((resolve) => window.setTimeout(resolve, 60));
-        const printJob = await renderPrintStrip(photoUrls, template ?? null, photoStickers, stickerAssets, templatePhotoMap, colorCorrection, config.accentColor, config.stripLayout, config.stripTemplate, filter, outputMirrored, photoEdits);
+        const renderJob = (frame: LocalTemplate | null) => renderPrintStrip(photoUrls, frame, photoStickers, stickerAssets, templatePhotoMap, colorCorrection, config.accentColor, config.stripLayout, config.stripTemplate, filter, outputMirrored, photoEdits);
+        const printJob = await renderJob(template ?? null).catch((error) => {
+          console.error("Frame gagal dimuat saat cetak, dicetak tanpa frame", error);
+          return renderJob(null);
+        });
         setPrintStage("sending");
 
         const bundle = useKioskSession.getState().selectedPackage?.paperItems;
@@ -529,7 +543,8 @@ export default function Hasil() {
     setAdditionalPayment("starting");
     setAdditionalError(null);
     try {
-      const result = await api.startAdditionalPrint(sessionId, additionalQuantity);
+      await syncOfflineData(); // the session (and its free entry) must be on the server before it can be charged
+      const result = await api.startAdditionalPrint(serverSessionId(sessionId) ?? sessionId, additionalQuantity);
       if (!result) throw new Error("Gagal memulai cetak tambahan");
       setAdditionalQr(result.qrString);
       setAdditionalPayment("waiting");
@@ -537,7 +552,7 @@ export default function Hasil() {
       let paid = false;
       additionalPollRef.current = setInterval(async () => {
         try {
-          const status = await api.getPaymentStatus(sessionId);
+          const status = await api.getPaymentStatus(serverSessionId(sessionId) ?? sessionId);
           if (!paid && status.status === "success" && status.additionalPrintsPending === 0) {
             paid = true;
             if (additionalPollRef.current) clearInterval(additionalPollRef.current);
@@ -567,7 +582,7 @@ export default function Hasil() {
     setAdditionalPayment("starting");
     setAdditionalError(null);
     try {
-      const result = await api.redeemAdditionalPrintVoucher(sessionId, additionalVoucherCode.trim(), additionalQuantity);
+      const result = await api.redeemAdditionalPrintVoucher(serverSessionId(sessionId) ?? sessionId, additionalVoucherCode.trim(), additionalQuantity);
       if (!result?.valid) throw new Error("Voucher tidak valid");
       setAdditionalPayment("printing");
       await printNow({ key: `${sessionId}:extra:${Date.now()}`, copies: additionalQuantity });
@@ -725,7 +740,7 @@ export default function Hasil() {
 
   const offlineCover = (
     <>
-                  {isOfflineSessionId(sessionId) && (
+                  {sessionId && !serverSessionId(sessionId) && (
                     <div className="absolute inset-4 z-10 flex flex-col items-center justify-center rounded-lg bg-white px-3 text-center text-black/70">
                       <span className="text-sm font-bold">Link foto menyusul</span>
                       <span className="mt-1 text-[11px] leading-snug">Internet sedang terputus. Foto tersimpan dan akan dikirim otomatis saat koneksi kembali. Minta crew mengirim link-nya.</span>

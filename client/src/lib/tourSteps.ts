@@ -7,7 +7,7 @@
 //      Tenant baru melihat semuanya. Tombol "Tur aplikasi" di sidebar memutar ulang semuanya kapan saja.
 //   3. Mengubah teks langkah lama boleh; menghapus langkah juga aman.
 
-export type TourSection = "monitor" | "control" | "advance" | "gallery" | "kiosk" | "flow" | "cashier" | "finance" | "crm" | "traffic" | "media";
+export type TourSection = "monitor" | "control" | "advance" | "gallery" | "kiosk" | "flow" | "cashier" | "finance" | "crm" | "traffic" | "media" | "events";
 
 export interface TourStep {
   /** Unik dan tetap selamanya. */
@@ -58,6 +58,8 @@ export const TOUR_STEPS: TourStep[] = [
   { id: "revenue-share", since: "0.1.56", section: "finance", financeSubtab: "share", title: "Bagi hasil dengan mitra", body: "Booth ditaruh di kafe atau tempat orang lain? Buat perjanjian di Finance → Bagi Hasil: pilih booth (atau semua), persen mitra, dan dihitung dari pemasukan kotor atau setelah biaya. Bagian mitra dihitung otomatis dari uang yang tercatat, dan kamu bisa mencatat pembayaran ke mitra. Aplikasi tidak mentransfer uang." },
   { id: "mobile-monitor", since: "0.1.56", section: "monitor", title: "Pantau booth dari HP + notifikasi", body: "Tombol “Pantau di HP” membuat QR. Di HP, halaman Pantau menampilkan pendapatan hari ini, status tiap booth, dan transaksi terakhir. Pasang sebagai aplikasi lalu aktifkan notifikasi untuk dapat kabar saat ada pembayaran, booth offline, atau kamera/printer bermasalah. Di iPhone, tambahkan ke Layar Utama dulu." },
   { id: "video-whole-take", since: "0.1.56", section: "monitor", title: "Video sesi tanpa frame", body: "Paket video tanpa frame kini menghasilkan rekaman utuh sesi dari live view (HD), bukan slideshow foto." },
+  { id: "event-vouchers", since: "0.1.57", section: "events", title: "Voucher masuk event", body: "Atur event → Cara tamu masuk → Voucher event. Di dashboard event ada tab Voucher: tempel kode dari tiket penyelenggara, impor file CSV/Excel, atau buat kode otomatis." },
+  { id: "event-look", since: "0.1.57", section: "events", title: "Tampilan & mode sesi per event", body: "Di Atur event kamu bisa memilih gaya kiosk, tata letak, hitung mundur, fitur untuk tamu, dan harga tambah cetak khusus event. Setelah event selesai booth kembali ke pengaturan biasa." },
 ];
 
 const seenKey = (tenantId: string) => `studiodo-tour-seen:${tenantId || "-"}`;

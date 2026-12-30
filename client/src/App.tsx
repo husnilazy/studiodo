@@ -28,7 +28,7 @@ import { SCREEN_SPECS, type DesignScreen } from "../../server/lib/screenDesign";
 import BuilderFrame from "@/pages/BuilderFrame";
 import { useEffect, useRef, useState } from "react";
 import { useKioskSession } from "@/lib/sessionStore";
-import { clearKioskPairing, getDeviceToken, getHardwareDeviceId, isKioskPaired, setBoundDeviceId, setDeviceToken } from "@/lib/apiConfig";
+import { clearKioskPairing, getDeviceToken, getHardwareDeviceId, isKioskPaired, refreshDeviceIdentity, setBoundDeviceId, setDeviceToken } from "@/lib/apiConfig";
 import { api } from "@/lib/api";
 import { prefetchFrames } from "@/lib/framesCache";
 import { refreshActiveEvent, syncBoothConfigFromServer } from "@/lib/boothConfigStore";
@@ -170,6 +170,7 @@ export default function App() {
   const [checkingPairing, setCheckingPairing] = useState(() => !IS_KIOSK_PREVIEW && isKioskPaired());
   const [location] = useHashLocation();
   const locked = useLicenseLocked();
+  const [pairingRejected, setPairingRejected] = useState(false);
   // /admin*, /superadmin, and /share/* don't need a kiosk pairing (and must stay
   // reachable even when the kiosk is subscription-locked — the tenant still needs to
   // see the banner/renew, and existing public share links shouldn't break): admin
@@ -184,19 +185,43 @@ export default function App() {
   useEffect(() => {
     const onMismatch = () => setDeviceMismatch(true);
     const onOk = () => setDeviceMismatch(false);
-    const onPairingRequired = () => {
-      clearKioskPairing();
-      setDeviceMismatch(false);
-      setPaired(false);
-    };
+    const onAccepted = () => setPairingRejected(false);
+    const onPairingRequired = () => setPairingRejected(true);
+    // "Pasang key baru" on the mismatch screen: the operator asked, so the sign-in screen comes now, on any route.
+    const onPairNew = () => { clearKioskPairing(); setPairingRejected(false); setDeviceMismatch(false); setPaired(false); };
+    window.addEventListener("studiodo-kiosk-pair-new", onPairNew);
     window.addEventListener("studiodo-kiosk-device-mismatch", onMismatch);
     window.addEventListener("studiodo-kiosk-device-ok", onOk);
+    window.addEventListener("studiodo-kiosk-device-ok", onAccepted);
     window.addEventListener("studiodo-kiosk-pairing-required", onPairingRequired);
     return () => {
+      window.removeEventListener("studiodo-kiosk-pair-new", onPairNew);
       window.removeEventListener("studiodo-kiosk-device-mismatch", onMismatch);
       window.removeEventListener("studiodo-kiosk-device-ok", onOk);
+      window.removeEventListener("studiodo-kiosk-device-ok", onAccepted);
       window.removeEventListener("studiodo-kiosk-pairing-required", onPairingRequired);
     };
+  }, []);
+
+  // A rejected key never interrupts a customer: their photos stay on this computer (upload queue) and print as usual. The
+  // sign-in screen appears once the booth is back on the start screen.
+  useEffect(() => {
+    if (!pairingRejected || IS_KIOSK_PREVIEW) return;
+    if (location !== "/" && location !== "") return;
+    clearKioskPairing();
+    setPairingRejected(false);
+    setDeviceMismatch(false);
+    setPaired(false);
+  }, [pairingRejected, location]);
+
+  // The key is shared by all windows of the app: when Admin activates another key, pick up its secret right away.
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== "studiodo-kiosk-key" || !event.newValue) return;
+      void refreshDeviceIdentity().then(() => { setPairingRejected(false); setPaired(true); return syncBoothConfigFromServer(); }).catch(() => undefined);
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
   }, []);
 
   // Events start and end on the server's schedule while the kiosk stays open: re-ask which one is live, but only while the kiosk
@@ -237,10 +262,13 @@ export default function App() {
         // ignore
       }
     };
+    // A slow or dead network must not hold the booth on the boot screen: it runs on the saved design until the sync lands.
+    const bootLimit = window.setTimeout(() => setCheckingPairing(false), 5000);
     upgrade()
       .then(() => syncBoothConfigFromServer())
       .catch(() => {})
       .finally(() => {
+        window.clearTimeout(bootLimit);
         setCheckingPairing(false);
         prefetchFrames();
       });

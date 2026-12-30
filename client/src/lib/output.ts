@@ -1,3 +1,4 @@
+import { frameImageKey, kvGet } from "./offlineStore";
 import type { LocalTemplate } from "./templateStore";
 import { composeFilterCss, type CameraFilter, type ColorCorrection, type PhotoEdit, type PhotoSticker } from "./sessionStore";
 
@@ -46,13 +47,18 @@ const IMAGE_CACHE_LIMIT = 80;
 export function loadImage(src: string) {
   const cached = imageCache.get(src);
   if (cached) return cached;
-  const promise = new Promise<HTMLImageElement>((resolve, reject) => {
+  // Frames are saved on this computer while online (lib/framesCache.ts): use that copy first, so a frame goes onto the photos
+  // even when the internet is slow or gone.
+  const local = /^(data:|blob:)/i.test(src)
+    ? Promise.resolve(src)
+    : kvGet<Blob>(frameImageKey(src)).then((blob) => (blob ? URL.createObjectURL(blob) : src)).catch(() => src);
+  const promise = local.then((url) => new Promise<HTMLImageElement>((resolve, reject) => {
     const image = new Image();
     image.crossOrigin = "anonymous";
     image.onload = () => resolve(image);
     image.onerror = () => reject(new Error(`Gagal memuat gambar: ${src}`));
-    image.src = src;
-  });
+    image.src = url;
+  }));
   promise.catch(() => imageCache.delete(src));
   imageCache.set(src, promise);
   if (imageCache.size > IMAGE_CACHE_LIMIT) {
