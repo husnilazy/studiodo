@@ -6,7 +6,7 @@ import { api } from "@/lib/api";
 import { useKioskSession, FILTER_CSS, FILTER_LABELS, type CameraFilter } from "@/lib/sessionStore";
 import { isEventActive, useBoothConfig } from "@/lib/boothConfigStore";
 import { openWebcam, snapshotVideo, applyCameraPreset, captureFromTether, focusTetherCamera, checkTetherBridge, startTetherLiveView, stopTetherLiveView } from "@/lib/camera";
-import { loadImage, renderTemplate } from "@/lib/output";
+import { loadFrameImage, loadImage, renderTemplate } from "@/lib/output";
 import { buildStillMedia, STILL_FRAME_MS } from "@/lib/stillMedia";
 import { getNextRoute } from "@/lib/kioskFlow";
 import { useTemplateLibrary } from "@/lib/templateStore";
@@ -991,7 +991,7 @@ export default function SesiFoto() {
     const url = URL.createObjectURL(raw);
     const videos: HTMLVideoElement[] = [];
     try {
-      const frameImage = await loadImage(tpl.frameDataUrl).catch(() => null);
+      const frameImage = await loadFrameImage(tpl).catch(() => null);
       const photoImages = new Map<number, HTMLImageElement>();
       await Promise.all(state.photoUrls.map(async (photoUrl, index) => { if (photoUrl) { const image = await loadImage(photoUrl).catch(() => null); if (image) photoImages.set(index, image); } }));
 

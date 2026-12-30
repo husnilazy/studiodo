@@ -17,8 +17,10 @@ if (!connectionString) {
 // in transaction mode, which doesn't support prepared statements.
 export const client = postgres(connectionString, {
   max: 5,
-  idle_timeout: 20,
-  connect_timeout: 10,
+  // Longer than the keep-warm ping (4 min): connections used to be dropped after 20 s idle, so nearly every quiet-time request
+  // opened a new one across the internet, and each of those could time out.
+  idle_timeout: 300,
+  connect_timeout: 15,
   prepare: false,
 });
 export const db = drizzle(client, { schema });

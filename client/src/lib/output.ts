@@ -1,3 +1,4 @@
+import { isSolidWindow } from "./frameWindows";
 import { frameImageKey, kvGet } from "./offlineStore";
 import type { LocalTemplate } from "./templateStore";
 import { composeFilterCss, type CameraFilter, type ColorCorrection, type PhotoEdit, type PhotoSticker } from "./sessionStore";
@@ -68,6 +69,32 @@ export function loadImage(src: string) {
   return promise;
 }
 
+const windowedFrames = new Map<string, Promise<HTMLImageElement>>();
+
+/** The frame picture with its photo windows guaranteed open (see frameWindows.ts). */
+export function loadFrameImage(template: Pick<LocalTemplate, "frameDataUrl" | "slots">): Promise<HTMLImageElement> {
+  const key = `${template.frameDataUrl}|${JSON.stringify(template.slots)}`;
+  const cached = windowedFrames.get(key);
+  if (cached) return cached;
+  const promise = loadImage(template.frameDataUrl).then(async (frame) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = frame.naturalWidth;
+    canvas.height = frame.naturalHeight;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx || !canvas.width) return frame;
+    ctx.drawImage(frame, 0, 0);
+    const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const solid = template.slots.filter((slot) => isSolidWindow(data, canvas.width, canvas.height, slot));
+    if (solid.length === 0) return frame;
+    for (const slot of solid) ctx.clearRect(slot.x * canvas.width, slot.y * canvas.height, slot.w * canvas.width, slot.h * canvas.height);
+    return loadImage(canvas.toDataURL("image/png"));
+  });
+  promise.catch(() => windowedFrames.delete(key));
+  windowedFrames.set(key, promise);
+  if (windowedFrames.size > 12) windowedFrames.delete(windowedFrames.keys().next().value!);
+  return promise;
+}
+
 export async function renderTemplate(
   photos: string[],
   template: LocalTemplate,
@@ -97,7 +124,7 @@ export async function renderTemplate(
   });
   ctx.filter = "none";
 
-  const frame = await loadImage(template.frameDataUrl);
+  const frame = await loadFrameImage(template);
   ctx.drawImage(frame, 0, 0, canvas.width, canvas.height);
   await drawStickers(canvas, stickers, stickerAssets);
 }

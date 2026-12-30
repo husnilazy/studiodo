@@ -31,6 +31,8 @@ public sealed class SonyPtpCamera : ICameraBackend, IYieldingBackend
     private volatile bool _liveWanted;
     private byte[]? _liveFrame;
     private long _liveLastRequest;
+    private long _lastGrab;
+    private int _shotWaiting; // a photo or focus request is queued behind the current job
 
     public Func<bool>? OtherConnected { get; set; }
     public string Engine => "sony-ptp";
@@ -65,7 +67,7 @@ public sealed class SonyPtpCamera : ICameraBackend, IYieldingBackend
     {
         try
         {
-            long lastGrab = 0, lastBeat = Environment.TickCount64;
+            long lastBeat = Environment.TickCount64;
             while (!_stop)
             {
                 if (_queue.TryTake(out var job, 10)) { job(); continue; }
@@ -80,7 +82,7 @@ public sealed class SonyPtpCamera : ICameraBackend, IYieldingBackend
                 if (_liveWanted)
                 {
                     if (now - _liveLastRequest > EdsCamera.LiveIdleStop.TotalMilliseconds) { _liveWanted = false; _liveFrame = null; }
-                    else if (now - lastGrab >= 50) { lastGrab = now; GrabLiveFrame(); }
+                    else if (now - _lastGrab >= 50) { _lastGrab = now; GrabLiveFrame(); }
                 }
 
                 // Detak: sekaligus mendeteksi kamera yang dicabut/mati. Saat live view, frame sudah jadi tanda hidup.
@@ -165,6 +167,26 @@ public sealed class SonyPtpCamera : ICameraBackend, IYieldingBackend
         return p;
     }
 
+    // Waiting inside a camera job must not freeze the picture on screen: this one thread is also what fetches live view.
+    private void Wait(int ms)
+    {
+        var until = Environment.TickCount64 + ms;
+        do
+        {
+            var now = Environment.TickCount64;
+            if (_liveWanted && _connected && now - _lastGrab >= 60) { _lastGrab = now; GrabLiveFrame(countFailure: false); }
+            Thread.Sleep(10);
+        }
+        while (Environment.TickCount64 < until);
+    }
+
+    private async Task<T> Urgent<T>(Func<T> work)
+    {
+        Interlocked.Increment(ref _shotWaiting);
+        try { return await Run(work); }
+        finally { Interlocked.Decrement(ref _shotWaiting); }
+    }
+
     private void RequireConnected()
     {
         if (!_connected) throw new InvalidOperationException("Kamera tidak terhubung");
@@ -184,7 +206,7 @@ public sealed class SonyPtpCamera : ICameraBackend, IYieldingBackend
     public async Task<byte[]> CaptureAsync(TimeSpan timeout)
     {
         var afMs = int.TryParse(Environment.GetEnvironmentVariable("SONY_AF_MS"), out var v) ? v : 500;
-        var (bytes, name) = await Run(() => CaptureNow(timeout, afMs));
+        var (bytes, name) = await Urgent(() => CaptureNow(timeout, afMs));
         var ext = Path.GetExtension(name).ToLowerInvariant();
         if (ext is not (".jpg" or ".jpeg" or ""))
             throw new InvalidOperationException($"Kamera menyimpan {ext} — ubah kualitas gambar ke JPEG di menu kamera");
@@ -205,9 +227,9 @@ public sealed class SonyPtpCamera : ICameraBackend, IYieldingBackend
         var s1Down = false;
         try
         {
-            if (useAf) { Button(S1, Down, "fokus"); s1Down = true; Thread.Sleep(afMs); }
+            if (useAf) { Button(S1, Down, "fokus"); s1Down = true; Wait(afMs); }
             Button(S2, Down, "foto");
-            Thread.Sleep(200);
+            Wait(200);
             Button(S2, Up, "foto");
         }
         finally
@@ -218,7 +240,7 @@ public sealed class SonyPtpCamera : ICameraBackend, IYieldingBackend
         var deadline = Environment.TickCount64 + (long)timeout.TotalMilliseconds;
         while (Environment.TickCount64 < deadline)
         {
-            Thread.Sleep(120);
+            Wait(120);
             var p = Refresh();
             if (p == null) { if (!_connected) throw new InvalidOperationException("Kamera terputus saat memotret"); continue; }
             if (!p.TryGetValue(ShootFileInfo, out var sf) || (sf.Current & 0x8000) == 0) continue;
@@ -233,11 +255,11 @@ public sealed class SonyPtpCamera : ICameraBackend, IYieldingBackend
         throw new TimeoutException("Timeout menunggu foto dari kamera");
     }
 
-    public Task<bool> FocusAsync() => Run(() =>
+    public Task<bool> FocusAsync() => Urgent(() =>
     {
         RequireConnected();
         Button(S1, Down, "fokus");
-        Thread.Sleep(700);
+        Wait(700);
         var r = _link.ControlDevice(S1, Up);
         return r.Ok;
     });
@@ -247,12 +269,12 @@ public sealed class SonyPtpCamera : ICameraBackend, IYieldingBackend
 
     // ---- live view ---------------------------------------------------------------------------
 
-    private void GrabLiveFrame()
+    private void GrabLiveFrame(bool countFailure = true)
     {
         var r = _link.Tx(SonyPtpLink.OpGetObject, new[] { SonyPtpLink.LiveObject }, false, null, 2 * 1024 * 1024);
         if (!r.Ok)
         {
-            if (r.Hr != 0 && ++_fails >= 20) Drop("live view tidak merespons");
+            if (countFailure && r.Hr != 0 && ++_fails >= 20) Drop("live view tidak merespons");
             return;
         }
         _fails = 0;
@@ -509,7 +531,7 @@ public sealed class SonyPtpCamera : ICameraBackend, IYieldingBackend
         if (!r.Ok) return (false, $"Kamera menolak nilai ini ({r.Describe()})");
         for (var i = 0; i < 8; i++)
         {
-            Thread.Sleep(100);
+            Wait(100);
             if (Refresh() is { } now && now.TryGetValue(d.Code, out var after) && after.Current == target) return (true, null);
         }
         return (false, "Kamera menerima perintah tapi nilainya tidak berubah");
@@ -523,6 +545,8 @@ public sealed class SonyPtpCamera : ICameraBackend, IYieldingBackend
         var stalls = 0;
         for (var i = 0; i < 80; i++)
         {
+            // Re-applying the booth preset can take many steps: the guest pressing the shutter comes first.
+            if (Volatile.Read(ref _shotWaiting) > 0) return (false, "Dihentikan karena kamera dipakai memotret");
             var props = Refresh();
             if (props == null || !props.TryGetValue(d.Code, out var p)) return (false, "Kamera tidak merespons");
             if (p.Current == target) return (true, null);
@@ -540,7 +564,7 @@ public sealed class SonyPtpCamera : ICameraBackend, IYieldingBackend
             PtpProp? pa = null;
             for (var w = 0; w < 25; w++)
             {
-                Thread.Sleep(100);
+                Wait(100);
                 var after = Refresh();
                 if (after == null || !after.TryGetValue(d.Code, out var q)) return (false, "Kamera tidak merespons");
                 if (q.Current != p.Current) { pa = q; break; }

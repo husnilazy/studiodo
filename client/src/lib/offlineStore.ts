@@ -430,9 +430,16 @@ export function startNetworkMonitor() {
     }
     failedRounds = reachable ? 0 : failedRounds + 1;
     if (reachable && !useOfflineStore.getState().isOnline) retryState.clear(); // back online: send everything waiting now
-    if (reachable || failedRounds >= 2) useOfflineStore.getState().setOnline(reachable);
+    if (reachable || failedRounds >= 3) useOfflineStore.getState().setOnline(reachable);
     if (reachable) void syncOfflineData();
   };
+
+  // Any answer from the server is proof enough: one slow health check must not outvote the requests that are working.
+  const onReachable = () => {
+    failedRounds = 0;
+    if (!useOfflineStore.getState().isOnline) { retryState.clear(); useOfflineStore.getState().setOnline(true); void syncOfflineData(); }
+  };
+  window.addEventListener("studiodo-server-reachable", onReachable);
 
   const onOnline = () => updateStatus("online");
   const onOffline = () => updateStatus("offline");
@@ -450,6 +457,7 @@ export function startNetworkMonitor() {
     clearInterval(interval);
     window.removeEventListener("online", onOnline);
     window.removeEventListener("offline", onOffline);
+    window.removeEventListener("studiodo-server-reachable", onReachable);
     _monitorStarted = false;
   };
 }

@@ -252,14 +252,17 @@ export async function request<T>(path: string, options?: RequestInit): Promise<T
 
 const GATEWAY_ERRORS = new Set([502, 503, 504, 530]);
 
-async function retryOnce(send: () => Promise<Response>, signal: AbortSignal): Promise<Response> {
-  try {
-    const res = await send();
-    if (!GATEWAY_ERRORS.has(res.status)) return res;
-  } catch (error) {
-    if (signal.aborted) throw error;
+// Reads are safe to repeat: two more tries ride out a dropped handshake or a tunnel reconnecting.
+async function retryReads(send: () => Promise<Response>, signal: AbortSignal): Promise<Response> {
+  for (const wait of [800, 2500]) {
+    try {
+      const res = await send();
+      if (!GATEWAY_ERRORS.has(res.status)) return res;
+    } catch (error) {
+      if (signal.aborted) throw error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, wait));
   }
-  await new Promise((resolve) => setTimeout(resolve, 800));
   return send();
 }
 
@@ -292,7 +295,7 @@ async function requestUncached<T>(path: string, options?: RequestInit, credentia
       },
     });
     const isRead = (options?.method ?? "GET").toUpperCase() === "GET";
-    res = await tracked(() => (isRead ? retryOnce(send, timeoutController.signal) : send()));
+    res = await tracked(() => (isRead ? retryReads(send, timeoutController.signal) : send()));
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") {
       throw new ApiError(0, "Server tidak merespon. Periksa koneksi internet atau coba lagi.");
@@ -301,6 +304,8 @@ async function requestUncached<T>(path: string, options?: RequestInit, credentia
   } finally {
     clearTimeout(timeoutId);
   }
+
+  if (!GATEWAY_ERRORS.has(res.status)) window.dispatchEvent(new Event("studiodo-server-reachable"));
 
   if (res.status === 204 || res.headers.get("content-length") === "0") {
     if (!res.ok) throw new ApiError(res.status, `API error ${res.status}`);

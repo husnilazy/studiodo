@@ -20,7 +20,6 @@ export default function KioskShell({ children }: { children: React.ReactNode }) 
   const pendingCount = useOfflineStore((s) => s.pendingSessionCount + s.pendingPhotoCount + s.pendingStripCount);
   const syncInProgress = useOfflineStore((s) => s.syncInProgress);
   const queueProblem = useOfflineStore((s) => s.queueFailed || s.storageLow);
-  const [showStatus, setShowStatus] = useState(false);
   // The admin and cashier pages live inside this shell too: they get none of the booth's background or decoration.
   const [location] = useHashLocation();
   const dashboard = isDashboardPath(location);
@@ -55,13 +54,6 @@ export default function KioskShell({ children }: { children: React.ReactNode }) 
     return () => window.removeEventListener("storage", refreshConfig);
   }, []);
 
-  // Show status pill for 3s whenever status changes
-  useEffect(() => {
-    setShowStatus(true);
-    const t = setTimeout(() => setShowStatus(false), 3000);
-    return () => clearTimeout(t);
-  }, [isOnline]);
-
   return (
     <div
       className="kinetic-shell relative h-full w-full overflow-hidden font-body antialiased"
@@ -75,35 +67,6 @@ export default function KioskShell({ children }: { children: React.ReactNode }) 
     >
       <ScreenBackgroundLayer />
       {!dashboard && <div className="kinetic-noise" />}
-
-      {/* Network status pill (top-right) */}
-      <AnimatePresence>
-        {showStatus && (location === "/" || location === "" || dashboard) && (
-          <motion.div
-            initial={{ opacity: 0, x: 12 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: 12 }}
-            transition={{ duration: 0.2 }}
-            className={`absolute right-4 top-4 z-50 flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium backdrop-blur-md ${
-              isOnline
-                ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-700"
-                : "border-amber-400/40 bg-amber-500/15 text-amber-700"
-            }`}
-          >
-            <span className={`h-1.5 w-1.5 rounded-full ${isOnline ? "bg-emerald-400 animate-pulse" : "bg-amber-400"}`} />
-            {isOnline ? "Online" : "Offline"}
-            {!isOnline && config.offlineModeEnabled && <span className="opacity-60">· Mode lokal aktif</span>}
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* Persistent minimal indicator when offline (no popup) */}
-      {!isOnline && !showStatus && config.offlineModeEnabled && (
-        <div className="absolute right-4 top-4 z-50 flex items-center gap-1.5 rounded-full border border-amber-400/30 bg-amber-500/10 px-2.5 py-1 text-[10px] text-amber-700 backdrop-blur-sm">
-          <span className="h-1 w-1 rounded-full bg-amber-400/70" />
-          Offline
-        </div>
-      )}
 
       {/* The offline queue cannot be trusted: photos taken now might not survive until the internet is back. */}
       {queueProblem && (

@@ -1,3 +1,4 @@
+import { analyseFrame } from "@/lib/frameSlots";
 import { KIOSK_STYLES, KIOSK_STYLE_IDS } from "@/lib/kioskStyles";
 import { FONT_PAIRINGS } from "@/lib/fontPairings";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -520,7 +521,9 @@ function EventEditor({ event, booths, onClose, onSaved }: { event: EventItem | n
     if (!file) return;
     if (file.type !== "image/png") { pushToast({ type: "error", title: "Pakai file PNG", sub: "Frame harus PNG dengan bagian tengah transparan (lubang foto)." }); return; }
     try {
-      const frameDataUrl = await fileToDataUrl(file, 2400);
+      // Green or see-through areas become the photo windows; green is made transparent.
+      const found = await analyseFrame(file);
+      const frameDataUrl = found.slots.length > 0 ? found.dataUrl : await fileToDataUrl(file, 2400);
       const bitmap = await createImageBitmap(file);
       const orientation = bitmap.width > bitmap.height ? "landscape" : "portrait";
       setWorkingMeta({ isNew: true, native: { w: bitmap.width, h: bitmap.height } });
@@ -530,10 +533,12 @@ function EventEditor({ event, booths, onClose, onSaved }: { event: EventItem | n
       setWorking({
         id: crypto.randomUUID(), name: file.name.replace(/\.png$/i, "") || "Frame event", category: "__event", style: "Event", orientation, outputPreset: "4r",
         frameDataUrl, canvasWidth: size.width, canvasHeight: size.height,
-        slots: orientation === "landscape"
+        slots: found.slots.length > 0 ? found.slots : orientation === "landscape"
           ? [{ x: 0.08, y: (1 - slotH) / 2, w: 0.4, h: slotH }, { x: 0.52, y: (1 - slotH) / 2, w: 0.4, h: slotH }]
           : [{ x: 0.1, y: 0.08, w: 0.4, h: slotH }, { x: 0.5, y: 0.08, w: 0.4, h: slotH }, { x: 0.1, y: 0.5, w: 0.4, h: slotH }],
       });
+      if (found.slots.length === 0) pushToast({ type: "info", title: "Area foto tidak ditemukan", sub: "PNG ini tidak punya bagian transparan atau hijau. Buat SEMUA kotak foto dan paskan posisinya; area di dalam kotak akan dilubangi." });
+      else pushToast({ type: "success", title: `${found.slots.length} kotak foto terdeteksi`, sub: "Periksa posisinya lalu simpan." });
     } catch (e) { pushToast({ type: "error", title: "Gagal membaca file", sub: e instanceof Error ? e.message : undefined }); }
   };
   /** Open a frame uploaded earlier for this event to move its photo windows or change its size. */
@@ -557,7 +562,9 @@ function EventEditor({ event, booths, onClose, onSaved }: { event: EventItem | n
         setUploaded((u) => [...u, working.id]);
         set("frameIds", [...form.frameIds, working.id]);
       } else {
-        await api.updateFrame(working.id, { name: working.name, slots: working.slots, canvasWidth: working.canvasWidth, canvasHeight: working.canvasHeight, orientation: working.orientation, outputPreset: working.outputPreset });
+        // A changed picture ("Hapus green screen dari template") has to be sent too: without it the edit was silently dropped.
+        const picture = working.frameDataUrl.startsWith("data:") ? { frameImageUrl: working.frameDataUrl } : {};
+        await api.updateFrame(working.id, { ...picture, name: working.name, slots: working.slots, canvasWidth: working.canvasWidth, canvasHeight: working.canvasHeight, orientation: working.orientation, outputPreset: working.outputPreset });
       }
       setWorking(null);
       loadLibrary();

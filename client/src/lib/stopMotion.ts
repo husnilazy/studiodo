@@ -1,4 +1,4 @@
-import { drawImageCover, loadImage } from "./output";
+import { drawImageCover, loadFrameImage, loadImage } from "./output";
 import { pickVideoMime } from "@/lib/videoMime";
 import { composeFilterCss, type CameraFilter, type ColorCorrection } from "./sessionStore";
 import type { LocalTemplate } from "./templateStore";
@@ -31,7 +31,7 @@ export async function renderStopMotion(options: StopMotionOptions): Promise<Blob
   const photos = (await Promise.all(options.photoUrls.filter(Boolean).map((url) => loadImage(url).catch(() => null)))).filter(Boolean) as HTMLImageElement[];
   if (photos.length === 0) return null;
 
-  const frameImage = options.template ? await loadImage(options.template.frameDataUrl).catch(() => null) : null;
+  const frameImage = options.template ? await loadFrameImage(options.template).catch(() => null) : null;
   const slot = options.template?.slots?.[0] ?? null;
 
   // Canvas shape: the frame's own proportions, or the first photo's.
