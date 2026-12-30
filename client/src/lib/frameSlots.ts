@@ -6,24 +6,40 @@
 export type FrameSlot = { x: number; y: number; w: number; h: number };
 export type AnalysedFrame = { dataUrl: string; width: number; height: number; slots: FrameSlot[]; orientation: "portrait" | "landscape"; usedGreen: boolean };
 
-const MAX_WIDTH = 1200;
 const MAX_HEIGHT = 1800;
+export const FRAME_TYPES = /^image\/(png|jpe?g|webp)$/;
+export const FRAME_ACCEPT = "image/png,image/jpeg,image/webp";
 const MIN_SLOT_AREA = 0.012; // a window smaller than ~1.2 % of the frame is noise (an anti-aliased edge, a speck)
 
 const round = (n: number) => Math.round(n * 10000) / 10000;
 
 /** RGBA pixels in, photo windows out. Pure-green pixels are made transparent IN PLACE. */
-export function findSlots(px: Uint8ClampedArray, width: number, height: number): { slots: FrameSlot[]; usedGreen: boolean } {
+export function findSlots(px: Uint8ClampedArray, width: number, height: number, keyGreen = true): { slots: FrameSlot[]; usedGreen: boolean } {
   // 1) which pixels are "a photo goes here"
   const hole = new Uint8Array(width * height);
   let usedGreen = false;
   for (let i = 0, p = 0; i < px.length; i += 4, p += 1) {
     const r = px[i], g = px[i + 1], b = px[i + 2], a = px[i + 3];
-    if (a > 200 && g > 170 && r < 110 && b < 110 && g - Math.max(r, b) > 80) {
+    if (keyGreen && a > 200 && g > 170 && r < 110 && b < 110 && g - Math.max(r, b) > 80) {
       hole[p] = 1;
       usedGreen = true;
       px[i + 3] = 0;
     } else if (a < 12) hole[p] = 1;
+  }
+
+  // A JPG blurs the edge between the green window and the design: take the greenish fringe along with the window.
+  if (usedGreen) {
+    for (let pass = 0; pass < 2; pass += 1) {
+      const fringe: number[] = [];
+      for (let y = 1; y < height - 1; y += 1) {
+        for (let x = 1; x < width - 1; x += 1) {
+          const p = y * width + x;
+          if (hole[p] || !(hole[p - 1] || hole[p + 1] || hole[p - width] || hole[p + width])) continue;
+          if (px[p * 4 + 1] - px[p * 4] > 40 && px[p * 4 + 1] - px[p * 4 + 2] > 40) fringe.push(p);
+        }
+      }
+      for (const p of fringe) { hole[p] = 1; px[p * 4 + 3] = 0; }
+    }
   }
 
   // 2) connected regions on a downsampled grid (fast and plenty accurate for a rectangle)
@@ -83,10 +99,11 @@ function loadFile(file: File): Promise<HTMLImageElement> {
   });
 }
 
-export async function analyseFrame(file: File): Promise<AnalysedFrame> {
-  if (!/^image\/(png|webp)$/.test(file.type)) throw new Error("Gunakan file PNG (area foto berwarna hijau atau sudah transparan).");
+/** `maxSide`: longest edge kept. Accepts PNG, JPG and WebP; a JPG has no transparency, so its windows must be green. */
+export async function analyseFrame(file: File, maxSide = MAX_HEIGHT): Promise<AnalysedFrame> {
+  if (!FRAME_TYPES.test(file.type)) throw new Error("Gunakan file PNG atau JPG (area foto hijau, atau transparan untuk PNG).");
   const img = await loadFile(file);
-  const scale = Math.min(1, MAX_WIDTH / img.naturalWidth, MAX_HEIGHT / img.naturalHeight);
+  const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
   const width = Math.max(1, Math.round(img.naturalWidth * scale));
   const height = Math.max(1, Math.round(img.naturalHeight * scale));
   const canvas = document.createElement("canvas");
@@ -96,7 +113,10 @@ export async function analyseFrame(file: File): Promise<AnalysedFrame> {
   if (!ctx) throw new Error("Pengolah gambar tidak tersedia.");
   ctx.drawImage(img, 0, 0, width, height);
   const image = ctx.getImageData(0, 0, width, height);
-  const { slots, usedGreen } = findSlots(image.data, width, height);
+  // A design that already has see-through windows keeps its green artwork.
+  let clear = 0;
+  for (let i = 3; i < image.data.length; i += 4) if (image.data[i] < 12) clear += 1;
+  const { slots, usedGreen } = findSlots(image.data, width, height, clear < (width * height) * 0.02);
   ctx.putImageData(image, 0, 0);
   return { dataUrl: canvas.toDataURL("image/png"), width, height, slots, orientation: width > height ? "landscape" : "portrait", usedGreen };
 }

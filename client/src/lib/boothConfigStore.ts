@@ -1,3 +1,4 @@
+import { getKioskKey } from "./apiConfig";
 import { eventOverlay, type EventSettings } from "./eventSettings";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
@@ -87,6 +88,10 @@ export interface BoothConfig {
   eventFreeEntry: boolean;
   eventVoucherOnly: boolean;
   eventId: string;
+  /** Paid event: its one price per session (0 = the booth's own packages). */
+  eventEntryPrice: number;
+  /** Payment methods the live event switched off (absent = offered as usual). */
+  payments: { qris?: boolean; voucher?: boolean; cash?: boolean };
   eventTimerEnabled: boolean;
   eventSessionTimerMinutes: number;
   eventMaxPhotosPerSession: number;
@@ -248,6 +253,8 @@ const DEFAULT_CONFIG: BoothConfig = {
   eventFreeEntry: true,
   eventVoucherOnly: false,
   eventId: "",
+  eventEntryPrice: 0,
+  payments: {},
   eventTimerEnabled: true,
   eventSessionTimerMinutes: 5,
   eventMaxPhotosPerSession: 0,
@@ -477,6 +484,26 @@ const PROFILE_KEYS = ["brandName", "tagline", "logoUrl", "contactWhatsapp", "soc
 
 // True while WE are writing server data into the store, so that write is not mistaken for an admin edit and pushed back.
 let applyingRemote = false;
+// Where design changes made on this computer are saved. A computer with a booth key keeps them to that booth unless told otherwise.
+export type DesignScope = "booth" | "all";
+const DESIGN_SCOPE_STORE = "studiodo-design-scope";
+export function getDesignScope(): DesignScope {
+  if (!getKioskKey()) return "all";
+  try { return localStorage.getItem(DESIGN_SCOPE_STORE) === "all" ? "all" : "booth"; } catch { return "booth"; }
+}
+/** Switches what is being edited and loads that design. */
+export async function setDesignScope(scope: DesignScope): Promise<void> {
+  if (pushTimer) await pushConfigNow(); // finish saving under the old choice first
+  try { localStorage.setItem(DESIGN_SCOPE_STORE, scope); } catch { /* private mode */ }
+  await syncBoothConfigFromServer();
+}
+
+/** Takes over what another window of the app saved. That window already sent it to the server, so it is not sent again. */
+export function rehydrateBoothConfig() {
+  applyingRemote = true;
+  try { void useBoothConfig.persist.rehydrate(); } finally { applyingRemote = false; }
+}
+
 // Keys this booth overrides for itself. They are shown here but must never be pushed back as the tenant's main settings.
 let boothOverriddenKeys = new Set<string>();
 
@@ -484,7 +511,7 @@ export type ConfigSyncState = { status: "idle" | "saving" | "saved" | "error"; m
 export const useConfigSync = create<ConfigSyncState>(() => ({ status: "idle" }));
 
 // The event fields come from the server per booth and are never written back as the tenant's own settings.
-const EVENT_SERVER_KEYS = new Set<string>(["eventEnabled", "eventId", "eventName", "eventDescription", "eventImageUrl", "eventStartAt", "eventEndAt", "eventFreeEntry", "eventVoucherOnly", "eventTimerEnabled", "eventSessionTimerMinutes", "eventMaxPhotosPerSession", "eventHasGif", "eventHasVideo", "eventRequired", "eventFramesOnly"]);
+const EVENT_SERVER_KEYS = new Set<string>(["eventEnabled", "eventId", "eventEntryPrice", "payments", "eventName", "eventDescription", "eventImageUrl", "eventStartAt", "eventEndAt", "eventFreeEntry", "eventVoucherOnly", "eventTimerEnabled", "eventSessionTimerMinutes", "eventMaxPhotosPerSession", "eventHasGif", "eventHasVideo", "eventRequired", "eventFramesOnly"]);
 
 // An event brings its own look (colours, texts, logo / cover / banner). Which settings it overrode is remembered on this device, so
 // that when the event ends — even while the app was closed — exactly those settings go back to the booth's normal design.
@@ -526,12 +553,12 @@ function eventPatch(event: KioskActiveEvent | null | undefined, boothMode: unkno
   writeBrandingKeys(Object.keys(overlay));
   eventBrandingKeys = new Set(Object.keys(overlay));
 
-  if (!event) return { ...patch, eventEnabled: false, eventRequired: boothMode === "event_only", eventFramesOnly: false, eventVoucherOnly: false, eventId: "" } as Partial<BoothConfig>;
+  if (!event) return { ...patch, eventEnabled: false, eventRequired: boothMode === "event_only", eventFramesOnly: false, eventVoucherOnly: false, eventId: "", eventEntryPrice: 0 } as Partial<BoothConfig>;
   return {
     ...patch,
     eventEnabled: true, eventRequired: false, eventFramesOnly: (event.frameCount ?? 0) > 0,
     eventId: event.id, eventName: event.name, eventDescription: event.description, eventImageUrl: event.imageUrl,
-    eventStartAt: event.startsAt, eventEndAt: event.endsAt, eventFreeEntry: event.freeEntry, eventVoucherOnly: event.voucherOnly === true,
+    eventStartAt: event.startsAt, eventEndAt: event.endsAt, eventFreeEntry: event.freeEntry, eventVoucherOnly: event.voucherOnly === true, eventEntryPrice: event.entryPrice ?? 0,
     eventTimerEnabled: event.timerEnabled, eventSessionTimerMinutes: event.sessionTimerMinutes, eventMaxPhotosPerSession: event.maxPhotos,
     eventHasGif: event.hasGif, eventHasVideo: event.hasVideo,
   } as Partial<BoothConfig>;
@@ -563,7 +590,7 @@ export async function refreshActiveEvent(): Promise<void> {
  */
 export async function syncBoothConfigFromServer(): Promise<{ hadServerConfig: boolean }> {
   // Deliberately NOT swallowed here — KioskPairing.tsx relies on this throwing to detect a bad/typo'd kiosk key.
-  const remote = (await api.getTenantConfig()) as Record<string, unknown>;
+  const remote = (await api.getTenantConfig(getAdminToken() && getDesignScope() === "all" && window.location.hash.startsWith("#/admin") ? "main" : undefined)) as Record<string, unknown>;
   const patch: Record<string, unknown> = {};
   for (const key of PROFILE_KEYS) {
     const value = remote[key];
@@ -632,7 +659,7 @@ export async function pushConfigNow(): Promise<boolean> {
   if (sentFonts === savedFontsSignature) delete body.customFonts;
   useConfigSync.setState({ status: "saving", message: undefined });
   try {
-    const result = await api.saveKioskConfig(body);
+    const result = await api.saveKioskConfig(body, getDesignScope());
     savedFontsSignature = sentFonts;
     // The server moved uploaded images to file storage: swap our multi-MB data: URIs for the real URLs.
     const images = result?.images ?? {};

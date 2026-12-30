@@ -70,6 +70,13 @@ export function sanitizeEventSettings(raw: unknown): Record<string, unknown> {
   for (const [key, allowed] of Object.entries(CHOICES)) if (typeof input[key] === "string" && allowed.includes(input[key] as string)) out[key] = input[key];
   for (const [key, [min, max]] of Object.entries(SETTING_NUMBERS)) if (typeof input[key] === "number" && Number.isFinite(input[key])) out[key] = Math.max(min, Math.min(max, Math.round(input[key] as number)));
   for (const key of SETTING_BOOLS) if (typeof input[key] === "boolean") out[key] = input[key];
+  for (const [group, keys] of [["steps", ["tutorial", "orientation", "frame", "preview"]], ["payments", ["qris", "voucher", "cash"]]] as const) {
+    const source = (input[group] ?? {}) as Record<string, unknown>;
+    const picked = Object.fromEntries(keys.filter((key) => typeof source[key] === "boolean").map((key) => [key, source[key]]));
+    // Switching every payment method off would leave a paid event with no way in: ignore that.
+    if (group === "payments" && keys.every((key) => picked[key] === false)) continue;
+    if (Object.keys(picked).length > 0) out[group] = picked;
+  }
   const features = (input.features ?? {}) as Record<string, unknown>;
   const kept = Object.fromEntries(SETTING_FEATURES.filter((key) => typeof features[key] === "boolean").map((key) => [key, features[key]]));
   if (Object.keys(kept).length > 0) out.features = kept;
@@ -107,6 +114,7 @@ export interface EventInput {
   endsAt: Date | null;
   freeEntry: boolean;
   voucherOnly: boolean;
+  entryPrice: number | null;
   extraPrintPrice: number | null;
   extraPrintMax: number;
   timerEnabled: boolean;
@@ -161,6 +169,7 @@ export function sanitizeEventInput(raw: unknown): { ok: true; value: EventInput 
       endsAt: endsAt.value,
       freeEntry: b.freeEntry !== false,
       voucherOnly: b.freeEntry === false && b.voucherOnly === true,
+      entryPrice: b.freeEntry === false && b.voucherOnly !== true && readInt(b.entryPrice, 0, 0, 10_000_000) > 0 ? readInt(b.entryPrice, 0, 0, 10_000_000) : null,
       extraPrintPrice: b.extraPrintPrice === null || b.extraPrintPrice === undefined || b.extraPrintPrice === "" ? null : readInt(b.extraPrintPrice, 0, 0, 10_000_000),
       extraPrintMax: readInt(b.extraPrintMax, 5, 1, 20),
       timerEnabled: b.timerEnabled !== false,
@@ -262,6 +271,7 @@ export function eventForKiosk(event: EventRow | null, frameCount = 0) {
     endsAt: event.endsAt ? new Date(event.endsAt).toISOString() : "",
     freeEntry: event.freeEntry,
     voucherOnly: event.voucherOnly,
+    entryPrice: event.entryPrice,
     timerEnabled: event.timerEnabled,
     sessionTimerMinutes: event.sessionTimerMinutes,
     maxPhotos: event.maxPhotos,

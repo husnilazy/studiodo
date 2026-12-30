@@ -268,7 +268,9 @@ export default function PilihPaket() {
   const boothConfig = useBoothConfig((state) => state.config);
   const offlineModeEnabled = boothConfig.offlineModeEnabled;
   const eventActive = isEventActive(boothConfig);
-  const eventCoversEntry = eventActive && (boothConfig.eventFreeEntry || boothConfig.eventVoucherOnly);
+  // An event with its own way in (free, voucher, or one price) never shows the package menu.
+  const eventPrice = eventActive && !boothConfig.eventFreeEntry && !boothConfig.eventVoucherOnly ? boothConfig.eventEntryPrice : 0;
+  const eventCoversEntry = eventActive && (boothConfig.eventFreeEntry || boothConfig.eventVoucherOnly || eventPrice > 0);
   const packageLayout = resolvePackageLayout(boothConfig);
   // Mounted inside the WYSIWYG editor (ScreenBuilder.tsx) too — if this tenant has an event live, the
   // auto-redirect below would otherwise bounce the admin straight out of the editor.
@@ -281,7 +283,7 @@ export default function PilihPaket() {
     setPackage({
       id: EVENT_PACKAGE_ID,
       name: boothConfig.eventName || "Event Session",
-      price: "0",
+      price: String(eventPrice),
       photoCount: eventPhotoCount,
       hasGif: boothConfig.eventHasGif,
       hasVideo: boothConfig.eventHasVideo,
@@ -289,7 +291,7 @@ export default function PilihPaket() {
     });
     setSelectedExtras([]);
     navigate(getNextRoute("packages", boothConfig.kioskFlow));
-  }, [boothConfig, eventCoversEntry, navigate, selectedPackage, setPackage, setSelectedExtras, positionable?.editMode]);
+  }, [boothConfig, eventCoversEntry, eventPrice, navigate, selectedPackage, setPackage, setSelectedExtras, positionable?.editMode]);
 
   useEffect(() => {
     let cancelled = false;

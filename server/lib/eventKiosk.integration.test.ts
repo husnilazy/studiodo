@@ -31,6 +31,8 @@ vi.mock("../middleware/anyAuth.js", () => ({ requireAnyAuth: pass }));
 vi.mock("../middleware/requireActiveSubscription.js", () => ({ requireActiveSubscription: pass }));
 
 const FREE_PACKAGE = "20000000-0000-0000-0000-000000000001";
+vi.mock("../lib/kioskAccess.js", () => ({ authenticateKiosk: async () => ({ ok: true, row: { id: BOOTH, tenantId: TENANT } }), clearKioskAuthCache: () => undefined }));
+
 const HOUR = 60 * 60 * 1000;
 
 describe.skipIf(!PGlite)("event kiosk flow (real SQL)", () => {
@@ -128,6 +130,31 @@ describe.skipIf(!PGlite)("event kiosk flow (real SQL)", () => {
     const { eventForKiosk, resolveActiveEvent } = await import("./events.js");
     expect(eventForKiosk(await resolveActiveEvent(TENANT, BOOTH))?.settings).toEqual(kept);
     await call("DELETE", `/events/${eventId}`);
+  });
+
+  it("keeps a booth's own design to that booth, storing only what differs from the main one", async () => {
+    const theme = { idleHeadline: "Utama", accentColor: "#111111" };
+    await call("PATCH", "/config/kiosk-config", { config: theme });
+    const saved = await call("PATCH", "/config/kiosk-config", { scope: "booth", config: { ...theme, idleHeadline: "Khusus booth ini" } });
+    expect(saved.body.boothDesignKeys).toEqual(["idleHeadline"]);
+    await call("PATCH", "/config/kiosk-config", { scope: "booth", config: { qrisEnabled: false } });
+    expect((await call("GET", "/config/tenant?design=main")).body.kioskConfig).toMatchObject({ qrisEnabled: false }); // not design: tenant-wide
+    expect((await call("GET", "/config/tenant")).body.kioskConfig).toMatchObject({ idleHeadline: "Khusus booth ini", accentColor: "#111111" });
+    expect((await call("GET", "/config/tenant?design=main")).body.kioskConfig).toMatchObject({ idleHeadline: "Utama" });
+    await call("PATCH", "/config/kiosk-config", { config: { accentColor: "#222222" } });
+    expect((await call("GET", "/config/tenant")).body.kioskConfig).toMatchObject({ idleHeadline: "Khusus booth ini", accentColor: "#222222" });
+    await call("DELETE", "/config/kiosk-config/booth");
+    expect((await call("GET", "/config/tenant")).body.kioskConfig).toMatchObject({ idleHeadline: "Utama" });
+  });
+
+  it("a paid event with its own price sells a session without a package, at the server's price", async () => {
+    const created = await call("POST", "/events", event({ freeEntry: false, entryPrice: 30000, settings: { steps: { orientation: false, hacked: false }, payments: { cash: false } } }));
+    expect(created.body.event.entryPrice).toBe(30000);
+    expect(created.body.event.settings).toEqual({ steps: { orientation: false }, payments: { cash: false } });
+    const session = await newSession();
+    expect(session.body.totalAmount).toBe("30000.00");
+    expect((await call("POST", `/sessions/${session.body.id}/mark-event-free`, {})).status).toBe(403);
+    await call("DELETE", `/events/${created.body.event.id}`);
   });
 
   it("a Rp 0 session needs no event to be marked free", async () => {

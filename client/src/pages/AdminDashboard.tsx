@@ -1,3 +1,4 @@
+import DesignScopeBar from "@/components/DesignScopeBar";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { pushConfigNow, syncBoothConfigFromServer } from "@/lib/boothConfigStore";
 import { Link } from "wouter";
@@ -1002,6 +1003,7 @@ export default function AdminDashboard() {
             <div className="flex h-full min-h-0 flex-col gap-3">
               <SubTabs label="Tampilan kiosk" items={CONTROL_VIEWS} value={controlView} onChange={setControlView} />
               <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-3">
+                {(controlView === "style" || controlView === "design") && <DesignScopeBar />}
                 {controlView === "style" && <AdminPlaceholder onOpenAdvance={() => setControlView("design")} />}
                 {controlView === "design" && <AdvanceKiosk />}
                 {controlView === "flow" && <KioskFlowSettings />}

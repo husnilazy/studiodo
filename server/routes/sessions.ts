@@ -121,7 +121,9 @@ sessionsRouter.post("/", requireKioskAuth, requireActiveSubscription, async (req
     if (boothPrice === null) return res.status(400).json({ error: "Paket ini tidak tersedia di booth ini." });
     packagePrice = boothPrice;
   }
-  const totalAmount = pkg ? packagePrice + canonicalExtras.reduce((sum, extra) => sum + Number(extra.price), 0) : undefined;
+  // A paid event with its own price sells a session without a package: the price comes from the event, never from the kiosk.
+  const eventPrice = !pkg && activeEvent && !activeEvent.freeEntry && !activeEvent.voucherOnly ? activeEvent.entryPrice : null;
+  const totalAmount = pkg ? packagePrice + canonicalExtras.reduce((sum, extra) => sum + Number(extra.price), 0) : eventPrice ?? undefined;
   const inserted = await db
     .insert(sessions)
     .values({

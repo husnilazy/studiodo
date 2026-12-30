@@ -56,10 +56,10 @@ export function sanitizePackageOverrides(raw: unknown, validIds: Set<string>): {
   return { ok: true, value: out };
 }
 
-export async function loadBoothSettings(kioskKeyId: string | null | undefined): Promise<{ overrides: BoothOverrides; packageOverrides: PackageOverrides }> {
-  if (!kioskKeyId) return { overrides: {}, packageOverrides: {} };
+export async function loadBoothSettings(kioskKeyId: string | null | undefined): Promise<{ overrides: BoothOverrides; packageOverrides: PackageOverrides; design: Record<string, unknown> }> {
+  if (!kioskKeyId) return { overrides: {}, packageOverrides: {}, design: {} };
   const [row] = await db.select().from(boothSettings).where(eq(boothSettings.kioskKeyId, kioskKeyId));
-  return { overrides: row?.overrides ?? {}, packageOverrides: row?.packageOverrides ?? {} };
+  return { overrides: row?.overrides ?? {}, packageOverrides: row?.packageOverrides ?? {}, design: row?.design ?? {} };
 }
 
 type PackageLike = { id: string; price: string | number | null };

@@ -46,7 +46,10 @@ export default function Pembayaran() {
   };
   const boothConfig = useBoothConfig((state) => state.config);
   // Entry by the event's voucher codes only: no QRIS, no cash, just the code box.
-  const voucherOnly = boothConfig.eventEnabled && boothConfig.eventVoucherOnly;
+  const offered = boothConfig.eventEnabled ? boothConfig.payments : {};
+  const qrisOffered = offered.qris !== false;
+  const voucherOffered = offered.voucher !== false;
+  const voucherOnly = boothConfig.eventEnabled && (boothConfig.eventVoucherOnly || (!qrisOffered && voucherOffered && offered.cash === false));
   const offlineModeEnabled = boothConfig.offlineModeEnabled;
   const eventId = boothConfig.eventEnabled ? boothConfig.eventId : "";
   const eventFreeEntryActive = boothConfig.eventEnabled && boothConfig.eventFreeEntry && (() => {
@@ -391,6 +394,15 @@ export default function Pembayaran() {
   // The server session is created in the background when this screen opens. Tapping a payment option before it exists used
   // to do nothing at all (or, for free packages, silently skip marking the session as paid). Wait for it instead.
   const sessionReady = Boolean(sessionId);
+  // QRIS as the only way to pay: show the code straight away instead of a screen with one button.
+  const onlyQris = boothConfig.eventEnabled && qrisOffered && !voucherOffered && (offered.cash === false || !cashPaymentEnabled) && !voucherOnly && !eventFreeEntryActive;
+  const autoQrisRef = useRef(false);
+  useEffect(() => {
+    if (!onlyQris || autoQrisRef.current || !sessionId || mode !== "choose" || Number(selectedPackage?.price ?? 0) <= 0) return;
+    autoQrisRef.current = true;
+    void startQris();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onlyQris, sessionId, mode]);
   const methodIcon = "flex h-16 w-16 items-center justify-center rounded-2xl bg-accent/12 text-accent transition group-hover:scale-110";
 
   // A painted card or button drops the shared classes: the brand theme styles those with !important and would win.
@@ -425,17 +437,17 @@ export default function Pembayaran() {
         {mode === "choose" && !isFreePackage && !eventFreeEntryActive && !voucherOnly && (
           <Positionable id="choose-buttons" type="system-button" label="Pilihan Metode Bayar">
             <div className={skin?.rows ? "flex w-full max-w-2xl flex-col gap-3" : "flex flex-wrap justify-center gap-5"}>
-              <button type="button" onClick={startQris} disabled={!sessionReady} className={cardClass} style={skin?.card}>
+              {qrisOffered && <button type="button" onClick={startQris} disabled={!sessionReady} className={cardClass} style={skin?.card}>
                 <span className={methodIcon} style={{ color: skin?.accentColor }}><Icon name="qr" className="h-8 w-8" /></span>
                 <span className="font-display text-2xl font-semibold">{skin?.qrisLabel ?? "Bayar dengan QRIS"}</span>
                 <span className={`k-desc text-sm text-muted ${skin?.hideDescription ? "hidden" : ""}`}>Scan pakai GoPay, OVO, DANA, m-banking, atau e-wallet lain.</span>
-              </button>
-              <button type="button" onClick={() => setMode("voucher")} disabled={!sessionReady} className={cardClass} style={skin?.card}>
+              </button>}
+              {voucherOffered && <button type="button" onClick={() => setMode("voucher")} disabled={!sessionReady} className={cardClass} style={skin?.card}>
                 <span className={methodIcon} style={{ color: skin?.accentColor }}><Icon name="ticket" className="h-8 w-8" /></span>
                 <span className="font-display text-2xl font-semibold">{skin?.voucherLabel ?? "Pakai voucher"}</span>
                 <span className={`k-desc text-sm text-muted ${skin?.hideDescription ? "hidden" : ""}`}>Punya kode promo atau tiket dari petugas? Masukkan di sini.</span>
-              </button>
-              {cashPaymentEnabled && (
+              </button>}
+              {cashPaymentEnabled && offered.cash !== false && (
                 <button type="button" onClick={() => { setCashRedeemed(false); setMode("voucher"); }} disabled={!sessionReady} className={cardClass} style={skin?.card}>
                   <span className="flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-500/12 text-emerald-600 transition group-hover:scale-110"><Icon name="cash" className="h-8 w-8" /></span>
                   <span className="font-display text-2xl font-semibold">{skin?.cashLabel ?? "Bayar tunai"}</span>
@@ -604,7 +616,9 @@ export default function Pembayaran() {
   const subtitle = mode === "voucher" ? "Masukkan kode voucher atau invoice cash dari petugas." : isFreePackage || eventFreeEntryActive ? "Tidak ada yang perlu dibayar. Langsung berfoto!" : "Pilih cara bayar yang paling nyaman buatmu.";
   const orderCaption = `${selectedPackage?.name ?? "Paket"}${selectedExtras.length > 0 ? ` + ${selectedExtras.map((e) => e.name).join(", ")}` : ""}`;
   const atStart = mode === "choose" || (voucherOnly && mode === "voucher");
-  const goBack = () => (atStart ? navigate(getPreviousRoute("payment", boothConfig.kioskFlow)) : setMode("choose"));
+  // An event session has no package screen to go back to.
+  const previous = getPreviousRoute("payment", boothConfig.kioskFlow);
+  const goBack = () => (atStart ? navigate(selectedPackage?.id === "event-session" && previous === "/paket" ? "/" : previous) : setMode("choose"));
 
   // The tenant's own layout (UI Builder). The old screen builder's canvas keeps showing the built-in screen it edits.
   const design = boothConfig.paymentDesign;

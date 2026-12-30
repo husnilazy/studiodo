@@ -1,3 +1,4 @@
+import { analyseFrame, FRAME_ACCEPT, FRAME_TYPES } from "@/lib/frameSlots";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { fileToDataUrl } from "@/lib/imageDownscale";
@@ -56,18 +57,19 @@ export default function StopMotionFramePanel() {
 
   const startUpload = async (file: File | undefined) => {
     if (!file) return;
-    if (file.type !== "image/png") {
-      pushToast({ type: "error", title: "Pakai file PNG", sub: "Frame harus PNG dengan bagian tengah transparan (lubang foto)." });
+    if (!FRAME_TYPES.test(file.type)) {
+      pushToast({ type: "error", title: "Pakai file PNG atau JPG", sub: "Area foto diwarnai hijau, atau transparan (PNG)." });
       return;
     }
     try {
-      const frameDataUrl = await fileToDataUrl(file, 2000);
+      const found = await analyseFrame(file, 2000);
+      const frameDataUrl = found.slots.length > 0 ? found.dataUrl : await fileToDataUrl(file, 2000);
       const { width, height } = await loadDimensions(frameDataUrl);
       setWorking({
         isNew: true,
         template: {
           id: crypto.randomUUID(),
-          name: file.name.replace(/\.png$/i, "") || "Frame stop motion",
+          name: file.name.replace(/\.(png|jpe?g|webp)$/i, "") || "Frame stop motion",
           category: STOP_MOTION_CATEGORY,
           style: "Stop motion",
           orientation: width >= height ? "landscape" : "portrait",
@@ -76,7 +78,7 @@ export default function StopMotionFramePanel() {
           canvasWidth: width,
           canvasHeight: height,
           // One window, centred: every photo of the session appears in it, one after another.
-          slots: [{ x: 0.1, y: 0.1, w: 0.8, h: 0.8 }],
+          slots: found.slots.length > 0 ? [found.slots[0]] : [{ x: 0.1, y: 0.1, w: 0.8, h: 0.8 }],
         },
       });
     } catch (error) {
@@ -141,7 +143,7 @@ export default function StopMotionFramePanel() {
         </div>
         <label className="k-btn k-btn-accent cursor-pointer !min-h-0 !py-2.5 !text-sm">
           Upload frame PNG
-          <input type="file" accept="image/png" className="hidden" onChange={(event) => { void startUpload(event.target.files?.[0]); event.target.value = ""; }} />
+          <input type="file" accept={FRAME_ACCEPT} className="hidden" onChange={(event) => { void startUpload(event.target.files?.[0]); event.target.value = ""; }} />
         </label>
       </div>
 

@@ -1,4 +1,4 @@
-import { analyseFrame } from "@/lib/frameSlots";
+import { analyseFrame, FRAME_ACCEPT, FRAME_TYPES } from "@/lib/frameSlots";
 import { KIOSK_STYLES, KIOSK_STYLE_IDS } from "@/lib/kioskStyles";
 import { FONT_PAIRINGS } from "@/lib/fontPairings";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -31,8 +31,8 @@ const STATE_STYLE: Record<EventState, { label: string; chip: string }> = {
 };
 
 const emptyForm = (): EventForm => ({
-  name: "", description: "", enabled: true, startsAt: null, endsAt: null, freeEntry: true, voucherOnly: false, extraPrintPrice: null, extraPrintMax: 5, timerEnabled: true, sessionTimerMinutes: 5,
-  maxPhotos: 0, hasGif: false, hasVideo: true, sessionCap: null, kioskKeyIds: [], frameIds: [], revertToStandard: false, branding: {}, settings: {}, imageUrl: undefined,
+  name: "", description: "", enabled: true, startsAt: null, endsAt: null, freeEntry: true, voucherOnly: false, entryPrice: null, extraPrintPrice: null, extraPrintMax: 5, timerEnabled: true, sessionTimerMinutes: 5,
+  maxPhotos: 0, hasGif: false, hasVideo: true, sessionCap: null, kioskKeyIds: [], frameIds: [], revertToStandard: false, branding: {}, settings: { steps: { tutorial: false, orientation: false } }, imageUrl: undefined,
 });
 
 function StateChip({ state }: { state: EventState }) {
@@ -110,7 +110,7 @@ function EventDashboard({ event, boothNames, onBack, onEdit }: { event: EventIte
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-3"><h2 className="font-display text-2xl font-semibold">{e.name}</h2><StateChip state={e.state} /></div>
           <p className="mt-1 text-sm text-fg/55">
-            {when(e.startsAt) || "Tanpa batas mulai"} → {when(e.endsAt) || "tanpa batas selesai"} · {boothList} · {e.freeEntry ? "Gratis untuk tamu" : e.voucherOnly ? "Masuk pakai voucher" : "Berbayar normal"}
+            {when(e.startsAt) || "Tanpa batas mulai"} → {when(e.endsAt) || "tanpa batas selesai"} · {boothList} · {e.freeEntry ? "Gratis untuk tamu" : e.voucherOnly ? "Masuk pakai voucher" : e.entryPrice ? `Rp ${e.entryPrice.toLocaleString("id-ID")} per sesi` : "Berbayar (paket booth)"}
           </p>
         </div>
         <div className="flex gap-2">
@@ -449,6 +449,30 @@ const FEATURE_CHOICES: [string, string][] = [
   ["print", "Tombol cetak"], ["shareQr", "QR galeri"], ["download", "Tombol unduh"], ["resultBrand", "Logo di atas QR"],
 ];
 
+/** Which screens a guest goes through, and how they may pay. Unticked = skipped during this event. */
+function EventFlowSwitches({ settings, paid, onChange }: { settings: Record<string, unknown>; paid: boolean; onChange: (s: Record<string, unknown>) => void }) {
+  const row = (group: "steps" | "payments", items: [string, string][]) => {
+    const current = (settings[group] ?? {}) as Record<string, boolean>;
+    return (
+      <div className="mt-1 flex flex-wrap gap-2">
+        {items.map(([key, label]) => (
+          <label key={key} className="flex items-center gap-2 rounded-full border border-fg/10 px-3 py-1.5 text-sm">
+            <input type="checkbox" checked={current[key] !== false} onChange={(e) => onChange({ ...settings, [group]: { ...current, [key]: e.target.checked } })} />
+            {label}
+          </label>
+        ))}
+      </div>
+    );
+  };
+  return (
+    <div className="mt-4">
+      <p className="text-xs font-semibold uppercase tracking-wide text-fg/45">Alur tamu: {paid ? "bayar" : "masuk"} → foto → hasil. Langkah tambahan:</p>
+      {row("steps", [["tutorial", "Tutorial"], ["orientation", "Tampilan kamera"], ["frame", "Pilih frame"], ["preview", "Edit foto"]])}
+      {paid && (<><p className="mt-3 text-xs font-semibold uppercase tracking-wide text-fg/45">Cara bayar yang ditawarkan</p>{row("payments", [["qris", "QRIS"], ["voucher", "Voucher"], ["cash", "Tunai"]])}</>)}
+    </div>
+  );
+}
+
 function LookAndModeSection({ settings, onChange }: { settings: Record<string, unknown>; onChange: (s: Record<string, unknown>) => void }) {
   const features = (settings.features ?? {}) as Record<string, boolean>;
   const pick = (target: Record<string, unknown>, choice: Choice, write: (next: Record<string, unknown>) => void) => (
@@ -481,7 +505,7 @@ function LookAndModeSection({ settings, onChange }: { settings: Record<string, u
           <h4 className="font-semibold">Tampilan & mode sesi</h4>
           <p className="text-xs text-fg/50">Berlaku hanya selama event di booth-nya, lalu kembali sendiri. Memilih gaya kiosk menggantikan warna, latar, dan desain layar khusus booth; warna di "Branding khusus event" tetap menang.</p>
         </div>
-        {Object.keys(settings).length > 0 && <button type="button" onClick={() => onChange({})} className="shrink-0 rounded-lg border border-fg/15 px-3 py-1.5 text-xs">Ikuti booth semua</button>}
+        {Object.keys(settings).length > 0 && <button type="button" onClick={() => onChange({ ...(settings.steps ? { steps: settings.steps } : {}), ...(settings.payments ? { payments: settings.payments } : {}) })} className="shrink-0 rounded-lg border border-fg/15 px-3 py-1.5 text-xs">Ikuti booth semua</button>}
       </div>
       <p className="mt-3 text-xs font-semibold uppercase tracking-wide text-fg/45">Tampilan</p>
       <div className="mt-1 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{LOOK_CHOICES.map((c) => pick(settings, c, onChange))}</div>
@@ -519,10 +543,10 @@ function EventEditor({ event, booths, onClose, onSaved }: { event: EventItem | n
 
   const startUpload = async (file: File | undefined) => {
     if (!file) return;
-    if (file.type !== "image/png") { pushToast({ type: "error", title: "Pakai file PNG", sub: "Frame harus PNG dengan bagian tengah transparan (lubang foto)." }); return; }
+    if (!FRAME_TYPES.test(file.type)) { pushToast({ type: "error", title: "Pakai file PNG atau JPG", sub: "Area foto diwarnai hijau, atau transparan (PNG)." }); return; }
     try {
       // Green or see-through areas become the photo windows; green is made transparent.
-      const found = await analyseFrame(file);
+      const found = await analyseFrame(file, 3000);
       const frameDataUrl = found.slots.length > 0 ? found.dataUrl : await fileToDataUrl(file, 2400);
       const bitmap = await createImageBitmap(file);
       const orientation = bitmap.width > bitmap.height ? "landscape" : "portrait";
@@ -531,13 +555,13 @@ function EventEditor({ event, booths, onClose, onSaved }: { event: EventItem | n
       const size = presetSize("4r", orientation);
       const slotH = (0.4 * size.width) / size.height / (4 / 3);
       setWorking({
-        id: crypto.randomUUID(), name: file.name.replace(/\.png$/i, "") || "Frame event", category: "__event", style: "Event", orientation, outputPreset: "4r",
+        id: crypto.randomUUID(), name: file.name.replace(/\.(png|jpe?g|webp)$/i, "") || "Frame event", category: "__event", style: "Event", orientation, outputPreset: "4r",
         frameDataUrl, canvasWidth: size.width, canvasHeight: size.height,
         slots: found.slots.length > 0 ? found.slots : orientation === "landscape"
           ? [{ x: 0.08, y: (1 - slotH) / 2, w: 0.4, h: slotH }, { x: 0.52, y: (1 - slotH) / 2, w: 0.4, h: slotH }]
           : [{ x: 0.1, y: 0.08, w: 0.4, h: slotH }, { x: 0.5, y: 0.08, w: 0.4, h: slotH }, { x: 0.1, y: 0.5, w: 0.4, h: slotH }],
       });
-      if (found.slots.length === 0) pushToast({ type: "info", title: "Area foto tidak ditemukan", sub: "PNG ini tidak punya bagian transparan atau hijau. Buat SEMUA kotak foto dan paskan posisinya; area di dalam kotak akan dilubangi." });
+      if (found.slots.length === 0) pushToast({ type: "info", title: "Area foto tidak ditemukan", sub: "Gambar ini tidak punya bagian transparan atau hijau. Buat SEMUA kotak foto dan paskan posisinya; area di dalam kotak akan dilubangi." });
       else pushToast({ type: "success", title: `${found.slots.length} kotak foto terdeteksi`, sub: "Periksa posisinya lalu simpan." });
     } catch (e) { pushToast({ type: "error", title: "Gagal membaca file", sub: e instanceof Error ? e.message : undefined }); }
   };
@@ -668,7 +692,7 @@ function EventEditor({ event, booths, onClose, onSaved }: { event: EventItem | n
               ))}
               <label className="flex aspect-[3/4] cursor-pointer flex-col items-center justify-center gap-1 rounded-2xl border border-dashed border-fg/25 text-center text-xs font-medium text-fg/55 transition hover:border-accent hover:text-accent">
                 <span className="text-2xl leading-none">+</span>Unggah frame PNG
-                <input type="file" accept="image/png" className="hidden" onChange={(e) => { void startUpload(e.target.files?.[0]); e.target.value = ""; }} />
+                <input type="file" accept={FRAME_ACCEPT} className="hidden" onChange={(e) => { void startUpload(e.target.files?.[0]); e.target.value = ""; }} />
               </label>
             </div>
             {pickable.length > 0 && (
@@ -697,10 +721,16 @@ function EventEditor({ event, booths, onClose, onSaved }: { event: EventItem | n
                 <select className={inputClass} value={form.freeEntry ? "free" : form.voucherOnly ? "voucher" : "paid"} onChange={(e) => { set("freeEntry", e.target.value === "free"); set("voucherOnly", e.target.value === "voucher"); }}>
                   <option value="free">Gratis</option>
                   <option value="voucher">Voucher event</option>
-                  <option value="paid">Bayar (harga paket booth)</option>
+                  <option value="paid">Bayar (QRIS / voucher / tunai)</option>
                 </select>
                 <span className="text-[11px] text-fg/40">Kode voucher diatur di tab Voucher pada dashboard event.</span>
               </label>
+              {!form.freeEntry && !form.voucherOnly && (
+                <label className="text-sm text-fg/60">Harga per sesi (Rp)
+                  <input className={inputClass} type="number" min={0} step={1000} value={form.entryPrice ?? ""} onChange={(e) => set("entryPrice", e.target.value === "" ? null : Math.max(0, Math.round(Number(e.target.value) || 0)))} placeholder="mis. 30000" />
+                  <span className="text-[11px] text-fg/40">Diisi: tamu langsung bayar tanpa memilih paket. Kosong: pakai paket booth.</span>
+                </label>
+              )}
               <label className="text-sm text-fg/60">Harga tambah cetak (Rp/lembar)
                 <input className={inputClass} type="number" min={0} step={1000} value={form.extraPrintPrice ?? ""} onChange={(e) => set("extraPrintPrice", e.target.value === "" ? null : Math.max(0, Math.round(Number(e.target.value) || 0)))} placeholder="Ikut pengaturan booth" />
                 <span className="text-[11px] text-fg/40">Kosong = ikut booth · 0 = tidak dijual</span>
@@ -709,6 +739,7 @@ function EventEditor({ event, booths, onClose, onSaved }: { event: EventItem | n
                 <input className={inputClass} type="number" min={1} max={20} disabled={form.extraPrintPrice === null} value={form.extraPrintMax} onChange={(e) => set("extraPrintMax", Math.max(1, Math.min(20, Number(e.target.value) || 1)))} />
               </label>
             </div>
+            <EventFlowSwitches settings={form.settings ?? {}} paid={!form.freeEntry && !form.voucherOnly} onChange={(s) => set("settings", s)} />
             <div className="mt-3 grid gap-2 sm:grid-cols-2">
               {check("timerEnabled", "Batasi waktu per sesi")}
               {check("hasVideo", "Rekam video")}

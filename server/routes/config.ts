@@ -6,12 +6,13 @@ import { testXenditQris } from "../lib/xenditBilling.js";
 import { logEvent } from "../lib/platformEvents.js";
 import { loadPlatformDoku } from "../lib/platformDoku.js";
 import { loadBoothSettings } from "../lib/boothSettings.js";
+import { authenticateKiosk } from "../lib/kioskAccess.js";
 import { eventForKiosk, eventPrintConfig, getBoothMode, loadEventFrameIds, resolveActiveEvent } from "../lib/events.js";
 import { getEffectivePolicy, unsettledAmount } from "../lib/qrisBalance.js";
 import { isUsable, loadGateway } from "../lib/gateways.js";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { db } from "../db/client.js";
-import { events, frameOverlays, kioskKeys, packages, sessions, templates, tenantSettings, tenants } from "../db/schema.js";
+import { boothSettings, events, frameOverlays, kioskKeys, packages, sessions, templates, tenantSettings, tenants } from "../db/schema.js";
 import { requireAdminAuth } from "../middleware/adminAuth.js";
 import { requireAnyAuth } from "../middleware/anyAuth.js";
 import { getStorageSettings, resetStorageSettingsCache } from "../lib/storageConfig.js";
@@ -168,11 +169,20 @@ configRouter.get("/tenant", requireAnyAuth, async (req, res) => {
     kioskConfig: tenantSettings.kioskConfig,
   }).from(tenantSettings).where(eq(tenantSettings.tenantId, req.tenantId!));
   // A kiosk also gets what is special about ITS booth (look / text overrides); the dashboard sees the tenant's main settings.
-  const boothOverrides = req.kioskKeyId ? (await loadBoothSettings(req.kioskKeyId)).overrides : {};
+  // A booth computer with the admin logged in sends both credentials: it is still that booth and gets its own look and event.
+  if (!req.kioskKeyId && req.headers["x-kiosk-key"]) {
+    const booth = await authenticateKiosk(req);
+    if (booth.ok && booth.row.tenantId === req.tenantId) req.kioskKeyId = booth.row.id;
+  }
+  const boothSetting = req.kioskKeyId ? await loadBoothSettings(req.kioskKeyId) : null;
+  const boothOverrides = boothSetting?.overrides ?? {};
+  // The booth's own design is laid over the main one, unless the admin is editing the main one (?design=main).
+  const boothDesign = req.query.design === "main" ? {} : boothSetting?.design ?? {};
   // The event live on this booth right now, decided on the server (lib/events.ts); the dashboard (no kiosk key) gets none.
   const [activeEvent, boothMode] = req.kioskKeyId ? await Promise.all([resolveActiveEvent(req.tenantId!, req.kioskKeyId), getBoothMode(req.kioskKeyId)]) : [null, "standard" as const];
   const eventFrameCount = activeEvent ? (await loadEventFrameIds([activeEvent.id])).get(activeEvent.id)?.length ?? 0 : 0;
-  res.json({ ...(config ?? {}), boothOverrides, activeEvent: eventForKiosk(activeEvent, eventFrameCount), boothMode });
+  const kioskConfig = Object.keys(boothDesign).length > 0 ? { ...(config?.kioskConfig ?? {}), ...boothDesign } : config?.kioskConfig;
+  res.json({ ...(config ?? {}), kioskConfig, boothDesignKeys: Object.keys(boothDesign), boothId: req.kioskKeyId ?? null, boothOverrides, activeEvent: eventForKiosk(activeEvent, eventFrameCount), boothMode });
 });
 
 // --- Kiosk design config (customizer) ---------------------------------------------------------------------
@@ -211,6 +221,21 @@ async function storeImage(tenantId: string, value: unknown): Promise<string | nu
   const extension = `.${(mimetype.split("/")[1] ?? "bin").replace(/[^a-z0-9]/gi, "").slice(0, 5) || "bin"}`;
   return saveUploadedFile(tenantId, { buffer, originalname: `branding${extension}`, mimetype }, "branding", extension);
 }
+
+const DESIGN_KEY = /(Color|Headline|Subheadline|Layout|Design|Url)$|^(brandName|tagline|promoText|idleStartText|idleCoverType|idleBannerEnabled|logoScale|keyboardScale|fontFamily|themeMode|fontPairing|buttonStyle|kioskDensity|backgroundStyle|backgroundGradient[A-Za-z]*|animationsEnabled|captureVibe|kioskStyle|brandTheme|customFonts|screenBackgrounds|enabledPages)$/;
+const NOT_DESIGN = new Set(["stripLayout", "websiteUrl"]); // paper layout and contact info are the tenant's
+const isDesignKey = (key: string) => DESIGN_KEY.test(key) && !NOT_DESIGN.has(key);
+
+/** JSON with object keys in one order: the database reorders them, which would make equal values look different. */
+const stableJson = (value: unknown): string => JSON.stringify(value, (_key, v) => (v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b))) : v));
+
+// DELETE /api/config/kiosk-config/booth — this booth goes back to the main design.
+configRouter.delete("/kiosk-config/booth", requireAdminAuth, async (req, res) => {
+  const booth = await authenticateKiosk(req);
+  if (!booth.ok || booth.row.tenantId !== req.tenantId) return res.status(400).json({ error: "Komputer ini belum terpasang key booth.", code: "booth_unknown" });
+  await db.update(boothSettings).set({ design: {}, updatedAt: new Date() }).where(eq(boothSettings.kioskKeyId, booth.row.id));
+  res.json({ ok: true });
+});
 
 // PATCH /api/config/kiosk-config — admin saves the customizer state. Returns the stored image URLs so the dashboard
 // can swap its big local data: URIs for the real files.
@@ -305,13 +330,29 @@ configRouter.patch("/kiosk-config", requireAdminAuth, async (req, res) => {
 
   await ensureTenantSettingsRow(tenantId);
   const [current] = await db.select({ kioskConfig: tenantSettings.kioskConfig }).from(tenantSettings).where(eq(tenantSettings.tenantId, tenantId));
+
+  let boothDesignKeys: string[] | undefined;
+  // "Booth ini saja": keep only what differs from the main design, so later changes to the main one still reach this booth.
+  if (req.body?.scope === "booth") {
+    const booth = await authenticateKiosk(req);
+    if (!booth.ok || booth.row.tenantId !== tenantId) return res.status(400).json({ error: "Komputer ini belum terpasang key booth, jadi desain khusus booth tidak bisa disimpan.", code: "booth_unknown" });
+    const main = (current?.kioskConfig ?? {}) as Record<string, unknown>;
+    // Only the look belongs to the booth; payment, printing and feature settings saved in the same request stay tenant-wide.
+    const look = Object.fromEntries(Object.entries(clean).filter(([key]) => isDesignKey(key)));
+    for (const key of Object.keys(look)) delete clean[key];
+    const design: Record<string, unknown> = { ...(await loadBoothSettings(booth.row.id)).design, ...look };
+    for (const key of Object.keys(design)) if (stableJson(design[key]) === stableJson(main[key])) delete design[key];
+    await db.insert(boothSettings).values({ kioskKeyId: booth.row.id, tenantId, design })
+      .onConflictDoUpdate({ target: boothSettings.kioskKeyId, set: { design, updatedAt: new Date() } });
+    boothDesignKeys = Object.keys(design);
+  }
   const merged = { ...(current?.kioskConfig ?? {}), ...clean };
   // The public gallery and other readers still use the dedicated columns, so keep them in step.
   const columns: Partial<typeof tenantSettings.$inferInsert> = { kioskConfig: merged, updatedAt: new Date() };
   if (typeof clean.brandName === "string" && clean.brandName.trim()) columns.brandName = clean.brandName.trim().slice(0, 80);
   if (typeof clean.tagline === "string") columns.tagline = clean.tagline.slice(0, 160);
   if (typeof clean.accentColor === "string") columns.accentColor = clean.accentColor;
-  if ("logoUrl" in images) columns.logoUrl = images.logoUrl as string | null;
+  if ("logoUrl" in clean) columns.logoUrl = images.logoUrl as string | null;
   // Social/contact lines are read by the customer's result page from these columns, so a save from the design screen
   // has to land here too (empty string = cleared).
   const mirror = (key: "contactWhatsapp" | "socialInstagram" | "socialTiktok" | "socialFacebook" | "socialYoutube" | "websiteUrl" | "address" | "hashtag") => {
@@ -320,7 +361,7 @@ configRouter.patch("/kiosk-config", requireAdminAuth, async (req, res) => {
   for (const key of ["contactWhatsapp", "socialInstagram", "socialTiktok", "socialFacebook", "socialYoutube", "websiteUrl", "address", "hashtag"] as const) mirror(key);
   await db.update(tenantSettings).set(columns).where(eq(tenantSettings.tenantId, tenantId));
 
-  res.json({ ok: true, images });
+  res.json({ ok: true, images, ...(boothDesignKeys ? { boothDesignKeys } : {}) });
 });
 
 // PATCH /api/config/kiosk-flow — admin mengatur urutan & on/off step kiosk (Fase 4).

@@ -686,6 +686,7 @@ export const events = pgTable("events", {
   extraPrintPrice: integer("extra_print_price"), // per extra sheet during the event; null = the booth's own setting, 0 = not sold
   extraPrintMax: integer("extra_print_max").notNull().default(5),
   settings: jsonb("settings").$type<Record<string, unknown>>().notNull().default({}), // look + session mode overrides, see sanitizeEventSettings
+  entryPrice: integer("entry_price"), // paid event: one price per session, no package menu; null = the booth's own packages
   timerEnabled: boolean("timer_enabled").notNull().default(true),
   sessionTimerMinutes: integer("session_timer_minutes").notNull().default(5),
   maxPhotos: integer("max_photos").notNull().default(0), // 0 = follow the booth's own limit
@@ -1265,6 +1266,7 @@ export const boothSettings = pgTable("booth_settings", {
   tenantId: uuid("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
   overrides: jsonb("overrides").$type<Record<string, string>>().notNull().default({}), // whitelisted look & text keys
   packageOverrides: jsonb("package_overrides").$type<Record<string, { price?: number; active?: boolean }>>().notNull().default({}), // packageId -> booth price / hidden
+  design: jsonb("design").$type<Record<string, unknown>>().notNull().default({}), // this booth's own kiosk design: only what differs from the main one
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 }, (table) => [index("booth_settings_tenant_idx").on(table.tenantId)]);
 

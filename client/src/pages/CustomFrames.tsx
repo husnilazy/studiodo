@@ -77,7 +77,7 @@ function NewFrame({ onSaved }: { onSaved: () => void }) {
           </div>
           <label className={`mt-3 block cursor-pointer text-center ${SMALL}`}>
             {file ? "Ganti file desain" : "Pilih file PNG"}
-            <input type="file" accept="image/png,image/webp" className="sr-only" disabled={Boolean(busy)} onChange={(e) => { void pick(e.target.files?.[0]); e.target.value = ""; }} />
+            <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" disabled={Boolean(busy)} onChange={(e) => { void pick(e.target.files?.[0]); e.target.value = ""; }} />
           </label>
           {file && <p className="mt-2 text-center text-xs text-fg/50">{file.width} × {file.height} px · {file.slots.length} area foto{file.usedGreen ? " (hijau dibuat transparan)" : ""}</p>}
         </div>

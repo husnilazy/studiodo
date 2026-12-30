@@ -82,7 +82,7 @@ const serialize = (e: EventRow, used: number, boothIds: string[], frameIds: stri
   id: e.id, name: e.name, description: e.description, imageUrl: e.imageUrl, enabled: e.enabled,
   startsAt: e.startsAt ? new Date(e.startsAt).toISOString() : null,
   endsAt: e.endsAt ? new Date(e.endsAt).toISOString() : null,
-  freeEntry: e.freeEntry, voucherOnly: e.voucherOnly, extraPrintPrice: e.extraPrintPrice, extraPrintMax: e.extraPrintMax, timerEnabled: e.timerEnabled, sessionTimerMinutes: e.sessionTimerMinutes, maxPhotos: e.maxPhotos,
+  freeEntry: e.freeEntry, voucherOnly: e.voucherOnly, entryPrice: e.entryPrice, extraPrintPrice: e.extraPrintPrice, extraPrintMax: e.extraPrintMax, timerEnabled: e.timerEnabled, sessionTimerMinutes: e.sessionTimerMinutes, maxPhotos: e.maxPhotos,
   hasGif: e.hasGif, hasVideo: e.hasVideo, sessionCap: e.sessionCap, revertToStandard: e.revertToStandard, branding: e.branding ?? {}, settings: e.settings ?? {},
   kioskKeyIds: boothIds, frameIds, state: eventState(e, used), sessionCount: used,
 });
@@ -132,7 +132,7 @@ async function saveEvent(tenantId: string, id: string | null, body: unknown): Pr
     branding,
     settings: v.settings,
     name: v.name, description: v.description, enabled: v.enabled, startsAt: v.startsAt, endsAt: v.endsAt, freeEntry: v.freeEntry,
-    voucherOnly: v.voucherOnly, extraPrintPrice: v.extraPrintPrice, extraPrintMax: v.extraPrintMax,
+    voucherOnly: v.voucherOnly, entryPrice: v.entryPrice, extraPrintPrice: v.extraPrintPrice, extraPrintMax: v.extraPrintMax,
     timerEnabled: v.timerEnabled, sessionTimerMinutes: v.sessionTimerMinutes, maxPhotos: v.maxPhotos, hasGif: v.hasGif, hasVideo: v.hasVideo,
     sessionCap: v.sessionCap, ...(imageUrl !== undefined ? { imageUrl } : {}), updatedAt: new Date(),
   };

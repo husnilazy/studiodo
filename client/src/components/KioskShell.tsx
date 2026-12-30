@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { useBoothConfig, applyThemeToDocument } from "@/lib/boothConfigStore";
+import { rehydrateBoothConfig, useBoothConfig, applyThemeToDocument } from "@/lib/boothConfigStore";
 import { useStickerLibrary } from "@/lib/stickerStore";
 import { useOfflineStore, startNetworkMonitor } from "@/lib/offlineStore";
 import { startKioskHeartbeat } from "@/lib/kioskHeartbeat";
@@ -47,7 +47,7 @@ export default function KioskShell({ children }: { children: React.ReactNode }) 
   useEffect(() => {
     if (IS_KIOSK_PREVIEW) return; // the admin's preview frame gets its design by postMessage instead
     const refreshConfig = (event: StorageEvent) => {
-      if (event.key === "studiodo-booth-config") useBoothConfig.persist.rehydrate();
+      if (event.key === "studiodo-booth-config") rehydrateBoothConfig();
       if (event.key === "studiodo-sticker-library") useStickerLibrary.persist.rehydrate();
     };
     window.addEventListener("storage", refreshConfig);

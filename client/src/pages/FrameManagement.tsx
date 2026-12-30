@@ -1,3 +1,4 @@
+import { analyseFrame, FRAME_ACCEPT, FRAME_TYPES } from "@/lib/frameSlots";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "wouter";
 import { Icon } from "@/components/kiosk/Icons";
@@ -255,9 +256,11 @@ export default function FrameManagement() {
 
   const readFiles = async (files: FileList | null) => {
     if (!files) return;
-    for (const file of Array.from(files).filter((file) => file.type === "image/png")) {
+    for (const file of Array.from(files).filter((file) => FRAME_TYPES.test(file.type))) {
       try {
-        const frameDataUrl = await fileToDataUrl(file);
+        // Green or see-through areas become the photo windows by themselves.
+        const found = await analyseFrame(file, 3000);
+        const frameDataUrl = found.slots.length > 0 ? found.dataUrl : await fileToDataUrl(file);
         // The PNG's own shape decides the orientation, so a wide design is never silently saved as a portrait frame.
         const bitmap = await createImageBitmap(file);
         const orientation: Orientation = bitmap.width > bitmap.height ? "landscape" : "portrait";
@@ -266,7 +269,7 @@ export default function FrameManagement() {
         const slotH = 0.4 * size.width / size.height / (4 / 3);
         setDrafts((current) => [...current, {
           id: crypto.randomUUID(),
-          name: file.name.replace(/\.png$/i, ""),
+          name: file.name.replace(/\.(png|jpe?g|webp)$/i, ""),
           category: "custom",
           style: "Custom",
           orientation,
@@ -274,7 +277,7 @@ export default function FrameManagement() {
           frameDataUrl,
           canvasWidth: size.width,
           canvasHeight: size.height,
-          slots: orientation === "landscape"
+          slots: found.slots.length > 0 ? found.slots : orientation === "landscape"
             ? [
                 { x: 0.08, y: (1 - slotH) / 2, w: 0.4, h: slotH },
                 { x: 0.52, y: (1 - slotH) / 2, w: 0.4, h: slotH },
@@ -287,7 +290,7 @@ export default function FrameManagement() {
         }]);
       } catch (error) {
         console.error("Gagal memproses gambar frame", file.name, error);
-        pushToast({ type: "error", title: "Gagal membaca file", sub: `"${file.name}" bukan gambar PNG yang valid.` });
+        pushToast({ type: "error", title: "Gagal membaca file", sub: `"${file.name}" bukan gambar PNG/JPG yang valid.` });
       }
     }
   };
@@ -428,8 +431,8 @@ export default function FrameManagement() {
         <div className="flex flex-wrap items-center gap-2">
         <Link href="/admin/custom-frames" className="rounded-2xl border border-fg/15 bg-surface px-5 py-3 text-sm font-semibold text-fg/80 transition hover:border-accent hover:text-fg">Frame Pelanggan</Link>
         <label className="cursor-pointer rounded-2xl bg-accent px-5 py-3 font-semibold shadow-lg shadow-accent/20">
-          + Upload batch PNG
-          <input type="file" accept="image/png" multiple className="hidden" onChange={(event) => { setTab("frames"); readFiles(event.target.files); event.target.value = ""; }} />
+          + Upload batch PNG/JPG
+          <input type="file" accept={FRAME_ACCEPT} multiple className="hidden" onChange={(event) => { setTab("frames"); readFiles(event.target.files); event.target.value = ""; }} />
         </label>
         </div>
       </header>
@@ -562,7 +565,7 @@ export default function FrameManagement() {
                 <span className="text-6xl opacity-20">🖼</span>
                 <div>
                   <p className="font-semibold text-fg/50">{publishedTemplates.length === 0 ? "Belum ada frame" : "Tidak ada frame yang cocok"}</p>
-                  <p className="mt-1 text-sm text-fg/30">{publishedTemplates.length === 0 ? "Upload batch PNG di kanan atas untuk mulai menambah frame kiosk." : "Coba kategori lain atau ubah kata pencarian."}</p>
+                  <p className="mt-1 text-sm text-fg/30">{publishedTemplates.length === 0 ? "Upload batch PNG/JPG di kanan atas untuk mulai menambah frame kiosk." : "Coba kategori lain atau ubah kata pencarian."}</p>
                 </div>
               </div>
             )}

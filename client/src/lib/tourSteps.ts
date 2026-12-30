@@ -60,6 +60,8 @@ export const TOUR_STEPS: TourStep[] = [
   { id: "video-whole-take", since: "0.1.56", section: "monitor", title: "Video sesi tanpa frame", body: "Paket video tanpa frame kini menghasilkan rekaman utuh sesi dari live view (HD), bukan slideshow foto." },
   { id: "event-vouchers", since: "0.1.57", section: "events", title: "Voucher masuk event", body: "Atur event → Cara tamu masuk → Voucher event. Di dashboard event ada tab Voucher: tempel kode dari tiket penyelenggara, impor file CSV/Excel, atau buat kode otomatis." },
   { id: "event-look", since: "0.1.57", section: "events", title: "Tampilan & mode sesi per event", body: "Di Atur event kamu bisa memilih gaya kiosk, tata letak, hitung mundur, fitur untuk tamu, dan harga tambah cetak khusus event. Setelah event selesai booth kembali ke pengaturan biasa." },
+  { id: "design-per-booth", since: "0.1.59", section: "control", title: "Desain per booth", body: "Di Tampilan Kiosk pilih “Booth ini saja” atau “Semua booth” sebelum mengubah desain. Booth ini saja: perubahan tidak ikut ke booth lain." },
+  { id: "event-one-price", since: "0.1.59", section: "events", title: "Event satu harga", body: "Atur event → Bayar → Harga per sesi. Tamu langsung bayar atau pakai voucher tanpa memilih paket, dan langkah tambahannya bisa kamu nyalakan atau matikan." },
 ];
 
 const seenKey = (tenantId: string) => `studiodo-tour-seen:${tenantId || "-"}`;

@@ -454,9 +454,10 @@ export const api = {
   }>("/auth/me"),
   getStorageConfig: () => request<any>("/config/storage"),
   updateStorageConfig: (body: Record<string, unknown>) => request<{ ok: boolean }>("/config/storage", { method: "PATCH", body: JSON.stringify(body) }),
-  getTenantConfig: () => request<Record<string, unknown>>("/config/tenant"),
-  saveKioskConfig: (config: Record<string, unknown>) =>
-    request<{ ok: boolean; images: Record<string, unknown> }>("/config/kiosk-config", { method: "PATCH", body: JSON.stringify({ config }) }),
+  getTenantConfig: (design?: "main") => request<Record<string, unknown>>(`/config/tenant${design ? "?design=main" : ""}`),
+  clearBoothDesign: () => request<{ ok: true }>("/config/kiosk-config/booth", { method: "DELETE" }),
+  saveKioskConfig: (config: Record<string, unknown>, scope: "booth" | "all" = "all") =>
+    request<{ ok: boolean; images: Record<string, unknown> }>("/config/kiosk-config", { method: "PATCH", body: JSON.stringify({ config, scope }) }),
   getPlanFeatures: () => request<{
     planSlug: string | null;
     planName: string | null;
@@ -686,7 +687,7 @@ export interface BoothSummary { id: string; label: string | null; boothMode?: "s
 export type EventState = "live" | "scheduled" | "ended" | "off" | "full";
 export interface EventItem {
   id: string; name: string; description: string; imageUrl: string | null; enabled: boolean;
-  startsAt: string | null; endsAt: string | null; freeEntry: boolean; voucherOnly: boolean; extraPrintPrice: number | null; extraPrintMax: number; timerEnabled: boolean; sessionTimerMinutes: number; maxPhotos: number;
+  startsAt: string | null; endsAt: string | null; freeEntry: boolean; voucherOnly: boolean; entryPrice: number | null; extraPrintPrice: number | null; extraPrintMax: number; timerEnabled: boolean; sessionTimerMinutes: number; maxPhotos: number;
   hasGif: boolean; hasVideo: boolean; sessionCap: number | null; kioskKeyIds: string[]; frameIds: string[]; revertToStandard: boolean; branding: Record<string, string>; settings?: Record<string, unknown>; state: EventState; sessionCount: number;
 }
 export type EventForm = Omit<EventItem, "id" | "state" | "sessionCount" | "imageUrl"> & { imageUrl?: string | null };
@@ -700,7 +701,7 @@ export interface EventStats {
 export interface EventGalleryItem { id: string; createdAt: string; orientation: string; shareUrl: string | null; booth: string | null; stripUrl: string | null; photoUrls: string[]; gifUrl: string | null; videoUrl: string | null }
 export interface EventContact { at: string; whatsapp: string | null; email: string | null; consent: boolean; feedback: string | null; booth: string }
 export interface KioskActiveEvent {
-  id: string; name: string; description: string; imageUrl: string | null; startsAt: string; endsAt: string; freeEntry: boolean; voucherOnly?: boolean;
+  id: string; name: string; description: string; imageUrl: string | null; startsAt: string; endsAt: string; freeEntry: boolean; voucherOnly?: boolean; entryPrice?: number | null;
   timerEnabled: boolean; sessionTimerMinutes: number; maxPhotos: number; hasGif: boolean; hasVideo: boolean;
   /** How many frames this event offers; > 0 = the picker lists only those. */
   frameCount: number;

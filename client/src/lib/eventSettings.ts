@@ -9,7 +9,7 @@ const STYLE_CLEARS = ["brandTheme", "screenBackgrounds", "captureDesign", "idleD
 
 /** The booth settings an event overrides. `base` is the booth's normal design, `defaults` the app's. */
 export function eventOverlay(settings: EventSettings, base: Record<string, unknown>, defaults: Record<string, unknown>): Record<string, unknown> {
-  const { features, kioskStyle, ...rest } = settings;
+  const { features, kioskStyle, steps, ...rest } = settings;
   const patch: Record<string, unknown> = {};
   const style = typeof kioskStyle === "string" ? KIOSK_STYLES[kioskStyle as KioskStyleId] : undefined;
   if (style) {
@@ -17,6 +17,11 @@ export function eventOverlay(settings: EventSettings, base: Record<string, unkno
     for (const key of STYLE_CLEARS) patch[key] = defaults[key];
   }
   Object.assign(patch, rest);
+  // Screens the event switches on or off (the flow's own order stays).
+  if (steps && typeof steps === "object" && Object.keys(steps).length > 0) {
+    const flow = (base.kioskFlow ?? defaults.kioskFlow) as { enabled?: Record<string, boolean> };
+    patch.kioskFlow = { ...flow, enabled: { ...flow.enabled, ...(steps as Record<string, boolean>) } };
+  }
   if (features && Object.keys(features).length > 0) patch.features = { ...(defaults.features as object), ...(base.features as object | undefined), ...features };
   return patch;
 }
