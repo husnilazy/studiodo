@@ -147,6 +147,17 @@ describe.skipIf(!PGlite)("event kiosk flow (real SQL)", () => {
     expect((await call("GET", "/config/tenant")).body.kioskConfig).toMatchObject({ idleHeadline: "Utama" });
   });
 
+  it("never saves an event's cover as the tenant's or a booth's own design", async () => {
+    const cover = "https://example.test/event-cover.mp4";
+    const created = await call("POST", "/events", event({ branding: { idleCoverUrl: cover } }));
+    await call("PATCH", "/config/kiosk-config", { config: { idleCoverUrl: cover, idleCoverType: "video", idleHeadline: "Tetap tersimpan" } });
+    await call("PATCH", "/config/kiosk-config", { scope: "booth", config: { idleCoverUrl: cover } });
+    const config = (await call("GET", "/config/tenant")).body.kioskConfig;
+    expect(config.idleCoverUrl).toBeUndefined();
+    expect(config.idleHeadline).toBe("Tetap tersimpan");
+    await call("DELETE", `/events/${created.body.event.id}`);
+  });
+
   it("a paid event with its own price sells a session without a package, at the server's price", async () => {
     const created = await call("POST", "/events", event({ freeEntry: false, entryPrice: 30000, settings: { steps: { orientation: false, hacked: false }, payments: { cash: false } } }));
     expect(created.body.event.entryPrice).toBe(30000);

@@ -522,6 +522,10 @@ function readBrandingKeys(): string[] {
 function writeBrandingKeys(keys: string[]) {
   try { localStorage.setItem(BRANDING_KEYS_STORE, JSON.stringify(keys)); } catch { /* private mode: the next sync still re-applies the right state */ }
 }
+/** Settings the live event is currently laying over the booth's design (they can only be changed in the event itself). */
+export function eventOwnedKeys(): string[] {
+  return readBrandingKeys();
+}
 // Never pushed back as the tenant's own settings.
 let eventBrandingKeys = new Set<string>(readBrandingKeys());
 
@@ -652,8 +656,11 @@ export async function pushConfigNow(): Promise<boolean> {
   if (isViewOnlyAdmin()) { useConfigSync.setState({ status: "idle", message: undefined }); return false; } // looking at a tenant from Admin Pusat: never write
   const config = useBoothConfig.getState().config as unknown as Record<string, unknown>;
   const body: Record<string, unknown> = {};
+  // Read from storage too: another window (the kiosk) may have laid an event over the shared settings after this window
+  // last looked, and those values must never be saved as the tenant's own.
+  const fromEvent = new Set([...eventBrandingKeys, ...readBrandingKeys()]);
   for (const [key, value] of Object.entries(config)) {
-    if (!DEVICE_LOCAL_KEYS.includes(key as keyof BoothConfig) && !boothOverriddenKeys.has(key) && !EVENT_SERVER_KEYS.has(key) && !eventBrandingKeys.has(key)) body[key] = value;
+    if (!DEVICE_LOCAL_KEYS.includes(key as keyof BoothConfig) && !boothOverriddenKeys.has(key) && !EVENT_SERVER_KEYS.has(key) && !fromEvent.has(key)) body[key] = value;
   }
   const sentFonts = fontsSignature(body.customFonts);
   if (sentFonts === savedFontsSignature) delete body.customFonts;

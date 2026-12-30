@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api } from "@/lib/api";
 import { getKioskKey } from "@/lib/apiConfig";
-import { getDesignScope, setDesignScope, syncBoothConfigFromServer, type DesignScope } from "@/lib/boothConfigStore";
+import { eventOwnedKeys, useBoothConfig, getDesignScope, setDesignScope, syncBoothConfigFromServer, type DesignScope } from "@/lib/boothConfigStore";
 import { pushToast } from "@/lib/toastStore";
 
 /** Above the design screens: does a change apply to this booth only, or to every booth? */
@@ -9,6 +9,8 @@ export default function DesignScopeBar() {
   const [scope, setScope] = useState<DesignScope>(getDesignScope);
   const [busy, setBusy] = useState(false);
   const paired = Boolean(getKioskKey());
+  const eventName = useBoothConfig((state) => (state.config.eventEnabled ? state.config.eventName : ""));
+  const owned = eventName ? eventOwnedKeys() : [];
 
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
@@ -27,6 +29,11 @@ export default function DesignScopeBar() {
   return (
     <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-fg/10 bg-surface px-4 py-3 text-sm">
       <span className="font-medium">Perubahan desain berlaku untuk:</span>
+      {owned.length > 0 && (
+        <p className="order-last w-full rounded-xl bg-amber-400/15 px-3 py-2 text-xs text-fg/75">
+          Event "{eventName}" sedang menimpa {owned.includes("idleCoverUrl") ? "cover layar awal" : "sebagian tampilan"} booth ini. Yang berasal dari event tidak bisa dihapus di sini: ubah lewat menu Event → Atur event (Branding / Tampilan & mode sesi).
+        </p>
+      )}
       {paired ? (
         <>
           <div className="flex gap-1 rounded-full border border-fg/10 bg-fg/[0.05] p-1">

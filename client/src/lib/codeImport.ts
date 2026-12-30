@@ -117,6 +117,13 @@ export async function parseXlsx(buffer: ArrayBuffer): Promise<string[][]> {
   });
 }
 
+/** Numbered codes the way organisers print them: "PB-" 1..100 with 3 digits gives PB-001 … PB-100. */
+export function numberedCodes(prefix: string, from: number, to: number, digits: number, suffix = ""): string[] {
+  if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < from || to - from >= MAX_NUMBERED) return [];
+  return Array.from({ length: to - from + 1 }, (_, i) => `${prefix}${String(from + i).padStart(digits, "0")}${suffix}`.trim().toUpperCase());
+}
+export const MAX_NUMBERED = 2000;
+
 export async function readCodeFile(file: File): Promise<ImportedCodes> {
   if (/\.xls$/i.test(file.name)) throw new Error("Format .xls lama belum didukung. Simpan sebagai .xlsx atau .csv.");
   const rows = /\.xlsx$/i.test(file.name) ? await parseXlsx(await file.arrayBuffer()) : parseCsv(await file.text());

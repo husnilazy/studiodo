@@ -331,6 +331,18 @@ configRouter.patch("/kiosk-config", requireAdminAuth, async (req, res) => {
   await ensureTenantSettingsRow(tenantId);
   const [current] = await db.select({ kioskConfig: tenantSettings.kioskConfig }).from(tenantSettings).where(eq(tenantSettings.tenantId, tenantId));
 
+  // A picture or video that belongs to an event's branding is never saved as the tenant's or a booth's own design: a kiosk
+  // showing the event used to send it back, and it then appeared on every booth.
+  const ofEvents = await db.select({ branding: events.branding }).from(events).where(eq(events.tenantId, tenantId));
+  for (const key of ["logoUrl", "idleCoverUrl", "idleBannerUrl"] as const) {
+    const value = clean[key];
+    if (typeof value !== "string" || value === (current?.kioskConfig as Record<string, unknown> | null)?.[key]) continue;
+    if (!ofEvents.some((e) => (e.branding as Record<string, string> | null)?.[key] === value)) continue;
+    delete clean[key];
+    delete images[key];
+    if (key === "idleCoverUrl") delete clean.idleCoverType;
+  }
+
   let boothDesignKeys: string[] | undefined;
   // "Booth ini saja": keep only what differs from the main design, so later changes to the main one still reach this booth.
   if (req.body?.scope === "booth") {

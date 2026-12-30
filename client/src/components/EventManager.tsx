@@ -2,7 +2,7 @@ import { analyseFrame, FRAME_ACCEPT, FRAME_TYPES } from "@/lib/frameSlots";
 import { KIOSK_STYLES, KIOSK_STYLE_IDS } from "@/lib/kioskStyles";
 import { FONT_PAIRINGS } from "@/lib/fontPairings";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { readCodeFile } from "@/lib/codeImport";
+import { MAX_NUMBERED, numberedCodes, readCodeFile } from "@/lib/codeImport";
 import { api, type EventForm, type EventFrameOption, type EventItem, type EventState, type EventStats } from "@/lib/api";
 import { fileToDataUrl } from "@/lib/imageDownscale";
 import { OUTPUT_PRESETS, orientCanvas, presetSize, type LocalTemplate, type OutputPreset } from "@/lib/templateStore";
@@ -210,6 +210,8 @@ function EventVouchers({ event }: { event: EventItem }) {
   const [items, setItems] = useState<EventVoucher[]>([]);
   const [codes, setCodes] = useState("");
   const [count, setCount] = useState(20);
+  const [seq, setSeq] = useState({ prefix: "", from: "1", to: "100", digits: 3, suffix: "" });
+  const numbered = numberedCodes(seq.prefix, Number(seq.from || NaN), Number(seq.to || NaN), seq.digits, seq.suffix);
   const [prefix, setPrefix] = useState("EVENT");
   const [maxUses, setMaxUses] = useState(1);
   const [busy, setBusy] = useState(false);
@@ -246,6 +248,11 @@ function EventVouchers({ event }: { event: EventItem }) {
     setCodes("");
     return `${added} kode disimpan.${skipped.length ? ` ${skipped.length} dilewati karena sudah ada: ${skipped.slice(0, 10).join(", ")}${skipped.length > 10 ? "…" : ""}` : ""}`;
   });
+  const addNumbered = () => run(async () => {
+    const r = await api.addEventVouchers(event.id, { codes: numbered, maxUses });
+    const skipped = r?.skipped ?? [];
+    return `${r?.added ?? 0} kode disimpan.${skipped.length ? ` ${skipped.length} dilewati karena sudah ada: ${skipped.slice(0, 10).join(", ")}${skipped.length > 10 ? "…" : ""}` : ""}`;
+  });
   const generate = () => run(async () => `${(await api.addEventVouchers(event.id, { count, prefix, maxUses }))?.added ?? 0} voucher gratis dibuat.`);
   const download = () => {
     const url = URL.createObjectURL(new Blob([["kode,terpakai,maksimal", ...items.map((v) => `"${v.code.replace(/"/g, '""')}",${v.usedCount},${v.maxUses ?? ""}`)].join("\r\n")], { type: "text/csv;charset=utf-8" }));
@@ -261,6 +268,21 @@ function EventVouchers({ event }: { event: EventItem }) {
       <label className="block text-sm text-fg/60">Berapa kali tiap kode bisa dipakai
         <input className={`${field} max-w-[160px]`} type="number" min={1} value={maxUses} onChange={(e) => setMaxUses(Math.max(1, Number(e.target.value) || 1))} />
       </label>
+      <div className={panel}>
+        <h3 className="font-semibold">Buat kode berurutan</h3>
+        <p className="mt-1 text-xs text-fg/50">Sesuai tiket yang dicetak penyelenggara, mis. PB-001 sampai PB-100. Awalan dan akhiran bebas.</p>
+        <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-5">
+          <label className="text-sm text-fg/60">Awalan<input className={`${field} uppercase`} value={seq.prefix} maxLength={32} placeholder="PB-" onChange={(e) => setSeq({ ...seq, prefix: e.target.value })} /></label>
+          <label className="text-sm text-fg/60">Dari nomor<input className={field} type="number" min={0} value={seq.from} onChange={(e) => setSeq({ ...seq, from: e.target.value })} /></label>
+          <label className="text-sm text-fg/60">Sampai nomor<input className={field} type="number" min={0} value={seq.to} onChange={(e) => setSeq({ ...seq, to: e.target.value })} /></label>
+          <label className="text-sm text-fg/60">Jumlah digit<input className={field} type="number" min={1} max={8} value={seq.digits} onChange={(e) => setSeq({ ...seq, digits: Math.max(1, Math.min(8, Number(e.target.value) || 1)) })} /></label>
+          <label className="text-sm text-fg/60">Akhiran<input className={`${field} uppercase`} value={seq.suffix} maxLength={16} onChange={(e) => setSeq({ ...seq, suffix: e.target.value })} /></label>
+        </div>
+        <p className="mt-2 text-sm text-fg/60">
+          {numbered.length ? <><span className="font-mono">{numbered[0]}</span>{numbered.length > 1 && <> sampai <span className="font-mono">{numbered[numbered.length - 1]}</span></>} · {numbered.length} kode</> : `Isi nomor awal dan akhir (maksimal ${MAX_NUMBERED} kode sekali buat).`}
+        </p>
+        <button type="button" onClick={() => void addNumbered()} disabled={busy || numbered.length === 0} className="mt-3 rounded-xl bg-accent px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">Simpan {numbered.length || ""} kode berurutan</button>
+      </div>
       <div className="grid gap-4 lg:grid-cols-2">
         <div className={panel}>
           <h3 className="font-semibold">Masukkan kode sendiri</h3>
@@ -270,7 +292,7 @@ function EventVouchers({ event }: { event: EventItem }) {
           <button type="button" onClick={() => void addManual()} disabled={busy || manual.length === 0} className="mt-3 rounded-xl bg-accent px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">Simpan {manual.length || ""} kode</button>
         </div>
         <div className={panel}>
-          <h3 className="font-semibold">Buat kode otomatis</h3>
+          <h3 className="font-semibold">Buat kode acak</h3>
           <div className="grid grid-cols-2 gap-3">
             <label className="text-sm text-fg/60">Jumlah<input className={field} type="number" min={1} max={2000} value={count} onChange={(e) => setCount(Math.max(1, Math.min(2000, Number(e.target.value) || 1)))} /></label>
             <label className="text-sm text-fg/60">Awalan<input className={`${field} uppercase`} value={prefix} maxLength={16} onChange={(e) => setPrefix(e.target.value)} /></label>

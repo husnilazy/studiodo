@@ -62,6 +62,7 @@ export const TOUR_STEPS: TourStep[] = [
   { id: "event-look", since: "0.1.57", section: "events", title: "Tampilan & mode sesi per event", body: "Di Atur event kamu bisa memilih gaya kiosk, tata letak, hitung mundur, fitur untuk tamu, dan harga tambah cetak khusus event. Setelah event selesai booth kembali ke pengaturan biasa." },
   { id: "design-per-booth", since: "0.1.59", section: "control", title: "Desain per booth", body: "Di Tampilan Kiosk pilih “Booth ini saja” atau “Semua booth” sebelum mengubah desain. Booth ini saja: perubahan tidak ikut ke booth lain." },
   { id: "event-one-price", since: "0.1.59", section: "events", title: "Event satu harga", body: "Atur event → Bayar → Harga per sesi. Tamu langsung bayar atau pakai voucher tanpa memilih paket, dan langkah tambahannya bisa kamu nyalakan atau matikan." },
+  { id: "voucher-numbered", since: "0.1.60", section: "events", title: "Kode voucher berurutan", body: "Di dashboard event → Voucher, buat kode mengikuti tiket penyelenggara, mis. PB-001 sampai PB-100. Awalan, rentang nomor, jumlah digit, dan akhiran bisa diatur." },
 ];
 
 const seenKey = (tenantId: string) => `studiodo-tour-seen:${tenantId || "-"}`;
