@@ -9,7 +9,8 @@ import { ScreenLayoutBoundary } from "@/lib/screenBuilder/ScreenLayoutBoundary";
 import { usePositionableContext } from "@/lib/screenBuilder/PositionableContext";
 import Positionable from "@/components/Positionable";
 import { Icon } from "@/components/kiosk/Icons";
-import { resolveIdleLayout } from "@/lib/kioskStyles";
+import { resolveIdleLayout, resolveKioskStyle } from "@/lib/kioskStyles";
+import ButikIdle from "@/components/kiosk/butik/ButikIdle";
 import FreeIdleLayout from "@/components/kiosk/FreeIdleLayout";
 
 // A booth subscribed for events only: until one of its events is live there is nothing to sell, so say so instead of a "start" screen.
@@ -170,7 +171,7 @@ function IdleScreen() {
     )
   ) : null;
 
-  const rootClass = "kinetic-page relative flex h-full w-full cursor-pointer select-none overflow-hidden";
+  const rootClass = "k-idle kinetic-page relative flex h-full w-full cursor-pointer select-none overflow-hidden";
   const a11y = {
     onClick: start,
     role: "button",
@@ -189,6 +190,14 @@ function IdleScreen() {
       <div {...(design.tapAnywhere !== false ? a11y : {})} className={`${rootClass} ${design.tapAnywhere !== false ? "" : "!cursor-default"}`}>
         <FreeIdleLayout design={design} config={config} onStart={start} />
       </div>
+    );
+  }
+
+  if (resolveKioskStyle(config) === "mono" && !positionable?.editMode) {
+    return (
+      <ScreenLayoutBoundary screenKey="idle">
+        <ButikIdle headline={showHeading ? headline : ""} onStart={start} />
+      </ScreenLayoutBoundary>
     );
   }
 

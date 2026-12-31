@@ -456,12 +456,14 @@ const LOOK_CHOICES: Choice[] = [
   { key: "fontPairing", label: "Huruf", options: Object.entries(FONT_PAIRINGS).map(([id, f]) => [id, f.label]) },
   { key: "buttonStyle", label: "Bentuk tombol", options: [["rounded", "Membulat"], ["pill", "Kapsul"], ["square", "Kotak"]] },
   { key: "buttonSize", label: "Ukuran tombol", options: [["small", "Kecil"], ["medium", "Sedang"], ["large", "Besar"]] },
+  { key: "stepBar", label: "Bar langkah di atas", options: [["show", "Tampil"], ["hide", "Sembunyi"]] },
   { key: "animationsEnabled", label: "Animasi", options: onOff },
 ];
 const SESSION_CHOICES: Choice[] = [
   { key: "countdownSeconds", label: "Hitung mundur", options: [1, 2, 3, 5, 7, 10].map((n) => [n, `${n} detik`]) },
   { key: "autoCaptureEnabled", label: "Jepret otomatis berurutan", options: onOff },
   { key: "beepEnabled", label: "Bunyi hitung mundur", options: onOff },
+  { key: "voiceGuide", label: "Panduan suara", options: onOff },
   { key: "autoPrintEnabled", label: "Cetak otomatis", options: onOff },
   { key: "printCopies", label: "Jumlah cetak per sesi", options: [1, 2, 3, 4, 5].map((n) => [n, `${n} lembar`]) },
 ];

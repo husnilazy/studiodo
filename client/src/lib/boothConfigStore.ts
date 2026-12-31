@@ -107,6 +107,8 @@ export interface BoothConfig {
   idleLayout: IdleLayoutId;
   packageLayout: PackageLayoutId;
   captureLayout: CaptureLayoutId;
+  /** Step indicator at the top of the flow screens; "auto" follows the style. */
+  stepBar: "auto" | "show" | "hide";
   buttonStyle: ButtonStyle;
   buttonSize: ButtonSize;
   /** Whole-kiosk text/element scale in percent (90–130); 100 = the automatic screen-based size. */
@@ -179,6 +181,8 @@ export interface BoothConfig {
   captureVibe: CaptureVibe;
   countdownSeconds: number;
   beepEnabled: boolean;
+  /** Spoken guidance for guests ("Ready? tiga, dua, satu…"). */
+  voiceGuide: boolean;
   // When on, the kiosk fires each shot's countdown itself (a short pause
   // after the previous photo, then it counts down again) instead of waiting
   // for the customer to tap the shutter for every single photo.
@@ -266,6 +270,7 @@ const DEFAULT_CONFIG: BoothConfig = {
   idleLayout: "auto",
   packageLayout: "auto",
   captureLayout: "auto",
+  stepBar: "auto",
   buttonStyle: "rounded",
   buttonSize: "medium",
   uiScale: 100,
@@ -339,6 +344,7 @@ const DEFAULT_CONFIG: BoothConfig = {
   captureVibe: "Electric",
   countdownSeconds: 3,
   beepEnabled: true,
+  voiceGuide: false,
   autoCaptureEnabled: false,
   sessionTimerMinutes: 7,
   cameraMode: "webcam",

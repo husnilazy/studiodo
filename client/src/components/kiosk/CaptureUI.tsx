@@ -26,6 +26,12 @@ export function CountdownOverlay({ value, total, styleId }: { value: number | nu
               </motion.span>
             )}
 
+            {styleId === "mono" && (
+              <motion.div className="flex h-[14vmin] w-[14vmin] items-center justify-center rounded-full border-[0.55vmin] border-white font-display text-[6.4vmin] font-medium leading-none text-white drop-shadow-lg" initial={{ scale: 1.25, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.85, opacity: 0 }} transition={{ duration: 0.3 }}>
+                {value}
+              </motion.div>
+            )}
+
             {(styleId === "default" || styleId === "fullcam") && (
               <motion.div className="relative flex items-center justify-center" initial={{ scale: 1.4, opacity: 0 }} animate={{ scale: 1, opacity: styleId === "fullcam" ? 0.7 : 0.9 }} exit={{ scale: 0.6, opacity: 0 }} transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}>
                 <svg viewBox="0 0 100 100" className="absolute h-[26vmin] w-[26vmin] -rotate-90">

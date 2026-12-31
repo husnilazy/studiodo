@@ -63,6 +63,8 @@ export const TOUR_STEPS: TourStep[] = [
   { id: "design-per-booth", since: "0.1.59", section: "control", title: "Desain per booth", body: "Di Tampilan Kiosk pilih “Booth ini saja” atau “Semua booth” sebelum mengubah desain. Booth ini saja: perubahan tidak ikut ke booth lain." },
   { id: "event-one-price", since: "0.1.59", section: "events", title: "Event satu harga", body: "Atur event → Bayar → Harga per sesi. Tamu langsung bayar atau pakai voucher tanpa memilih paket, dan langkah tambahannya bisa kamu nyalakan atau matikan." },
   { id: "voucher-numbered", since: "0.1.60", section: "events", title: "Kode voucher berurutan", body: "Di dashboard event → Voucher, buat kode mengikuti tiket penyelenggara, mis. PB-001 sampai PB-100. Awalan, rentang nomor, jumlah digit, dan akhiran bisa diatur." },
+  { id: "new-styles", since: "0.1.61", section: "control", title: "Gaya baru: Studio Segar & Butik", body: "Dua gaya kiosk baru ada di Tampilan Kiosk. Butik punya tombol geser, panduan kartu map, dan tamu bisa memilih foto favorit kalau jepretan lebih banyak dari kotak frame. Bar langkah di atas layar sekarang bisa ditampilkan atau disembunyikan." },
+  { id: "voice-guide", since: "0.1.61", section: "kiosk", kioskSubtab: "camera", title: "Panduan suara", body: "Centang “Panduan suara” supaya booth memandu tamu: Ready, hitung mundur, foto selanjutnya, sampai hasil. Tanpa centang itu, bunyi bip seperti biasa." },
 ];
 
 const seenKey = (tenantId: string) => `studiodo-tour-seen:${tenantId || "-"}`;

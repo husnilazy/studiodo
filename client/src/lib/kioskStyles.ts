@@ -5,7 +5,7 @@ import type { BoothConfig } from "./boothConfigStore";
 //  - screen LAYOUTS: the idle screen and the package picker are composed differently per style.
 // The tenant can still override the two layouts independently ("auto" = follow the style) and tune colors/fonts as before.
 
-export type KioskStyleId = "default" | "minimal" | "immersive" | "playful" | "fun" | "fullcam" | "clean" | "film" | "cloud";
+export type KioskStyleId = "default" | "minimal" | "immersive" | "playful" | "fun" | "fullcam" | "clean" | "film" | "cloud" | "fresh" | "mono";
 export type IdleLayoutId = "auto" | "center" | "left" | "fullbleed" | "split";
 export type PackageLayoutId = "auto" | "grid" | "list" | "carousel";
 /** "panels" = camera with side panels; "fullscreen" = live view fills the screen and every control floats transparently on top. */
@@ -23,6 +23,8 @@ export interface KioskStyleDef {
   idle: Exclude<IdleLayoutId, "auto">;
   packages: Exclude<PackageLayoutId, "auto">;
   capture: Exclude<CaptureLayoutId, "auto">;
+  /** false = no step indicator across the top (the admin can still switch it on). */
+  stepBar?: boolean;
   /** Recommended colors/fonts/button shape; applied only when the admin asks for them. */
   palette: StylePalette;
 }
@@ -109,6 +111,25 @@ export const KIOSK_STYLES: Record<KioskStyleId, KioskStyleDef> = {
     capture: "panels",
     palette: { themeMode: "light", accentColor: "#3B6EF5", backgroundColor: "#EAF3FF", surfaceColor: "#FFFFFF", textColor: "#10203F", mutedTextColor: "#5D6F94", backgroundGradientStart: "#F3F8FF", backgroundGradientEnd: "#C9DDFF", backgroundGradientEnabled: true, fontPairing: "rounded-modern", buttonStyle: "pill" },
   },
+  fresh: {
+    label: "Studio Segar",
+    tagline: "Terang, lapang, kartu map, tombol tinta",
+    description: "Layar awal tinta indigo bertitik halus dengan tombol geser putih, lalu layar-layar terang yang lapang: kartu putih seperti map berkas, tombol kapsul gelap, dan live view berbingkai seperti cetakan foto. Segar dan simpel.",
+    idle: "center",
+    packages: "grid",
+    capture: "panels",
+    palette: { themeMode: "light", accentColor: "#4F4FE8", backgroundColor: "#F1F1F6", surfaceColor: "#FFFFFF", textColor: "#15163A", mutedTextColor: "#64668A", backgroundGradientStart: "#F5F5F9", backgroundGradientEnd: "#ECECF4", backgroundGradientEnabled: true, fontPairing: "studiodo", buttonStyle: "pill" },
+  },
+  mono: {
+    label: "Butik",
+    tagline: "Hitam-putih, map berkas, geser untuk mulai",
+    description: "Minimalis ala studio butik: layar awal arang bertekstur dengan tombol geser, panduan empat kartu map berpanah, frame dijajarkan, live view berbingkai cetak, dan tamu memilih foto favorit sebelum dicetak. Tanpa bar langkah.",
+    idle: "center",
+    packages: "grid",
+    capture: "panels",
+    stepBar: false,
+    palette: { themeMode: "light", accentColor: "#141821", backgroundColor: "#E2E2E4", surfaceColor: "#FFFFFF", textColor: "#141821", mutedTextColor: "#5E626B", backgroundGradientStart: "#E2E2E4", backgroundGradientEnd: "#E2E2E4", backgroundGradientEnabled: false, fontPairing: "rounded-modern", buttonStyle: "pill" },
+  },
 };
 
 export const KIOSK_STYLE_IDS = Object.keys(KIOSK_STYLES) as KioskStyleId[];
@@ -142,6 +163,12 @@ export const CAPTURE_LAYOUT_LABEL: Record<Exclude<CaptureLayoutId, "auto">, stri
 export function resolveCaptureLayout(config: Pick<BoothConfig, "kioskStyle" | "captureLayout">): Exclude<CaptureLayoutId, "auto"> {
   if (config.captureLayout && config.captureLayout !== "auto" && config.captureLayout in CAPTURE_LAYOUT_LABEL) return config.captureLayout;
   return KIOSK_STYLES[resolveKioskStyle(config)].capture;
+}
+
+export function showStepBar(config: Pick<BoothConfig, "kioskStyle" | "stepBar">): boolean {
+  if (config.stepBar === "show") return true;
+  if (config.stepBar === "hide") return false;
+  return KIOSK_STYLES[resolveKioskStyle(config)].stepBar !== false;
 }
 
 export function resolvePackageLayout(config: Pick<BoothConfig, "kioskStyle" | "packageLayout">): Exclude<PackageLayoutId, "auto"> {

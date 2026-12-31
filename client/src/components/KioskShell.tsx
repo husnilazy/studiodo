@@ -1,3 +1,5 @@
+import VoiceGuide from "@/components/kiosk/VoiceGuide";
+import BrandMark from "@/components/kiosk/BrandMark";
 import { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { rehydrateBoothConfig, useBoothConfig, applyThemeToDocument } from "@/lib/boothConfigStore";
@@ -66,6 +68,8 @@ export default function KioskShell({ children }: { children: React.ReactNode }) 
       }}
     >
       <ScreenBackgroundLayer />
+      <BrandMark />
+      {!IS_KIOSK_PREVIEW && <VoiceGuide />}
       {!dashboard && <div className="kinetic-noise" />}
 
       {/* The offline queue cannot be trusted: photos taken now might not survive until the internet is back. */}

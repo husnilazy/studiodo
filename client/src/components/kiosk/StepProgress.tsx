@@ -1,4 +1,5 @@
 import { useBoothConfig } from "@/lib/boothConfigStore";
+import { showStepBar } from "@/lib/kioskStyles";
 import { LOCKED_STEPS, type KioskStepKey } from "@/lib/kioskFlow";
 import { Icon } from "./Icons";
 
@@ -27,7 +28,8 @@ export function useFlowSteps(): KioskStepKey[] {
 export default function StepProgress({ current }: { current: KioskStepKey }) {
   const steps = useFlowSteps();
   const index = steps.indexOf(current);
-  if (index === -1 || steps.length < 2) return null;
+  const visible = useBoothConfig((s) => showStepBar(s.config));
+  if (!visible || index === -1 || steps.length < 2) return null;
 
   return (
     <nav aria-label={`Langkah ${index + 1} dari ${steps.length}`} className="step-progress pointer-events-none absolute left-0 right-0 top-4 z-20 flex justify-center px-4">

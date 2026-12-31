@@ -1,3 +1,4 @@
+import { preloadVoice, say } from "@/lib/voiceGuide";
 import { useEffect, useState } from "react";
 import { useBoothConfig, type BoothConfig } from "@/lib/boothConfigStore";
 import { checkTetherBridge, detectTetherCameras, diagnoseTetherCamera, type CameraDiagnosis, startTetherLiveView, stopTetherLiveView, type DetectedCamera, type TetherBridgeHealth } from "@/lib/camera";
@@ -8,11 +9,12 @@ import Spinner from "@/components/Spinner";
 import Select from "@/components/Select";
 import MultiCameraSettings from "@/components/MultiCameraSettings";
 
-type CameraDraft = Pick<BoothConfig, "countdownSeconds" | "captureVibe" | "beepEnabled" | "autoCaptureEnabled" | "cameraMode" | "tetherBridgeUrl" | "mainCameraName" | "mainCameraDeviceId" | "multiCameraMode" | "extraCameras">;
+type CameraDraft = Pick<BoothConfig, "countdownSeconds" | "captureVibe" | "beepEnabled" | "voiceGuide" | "autoCaptureEnabled" | "cameraMode" | "tetherBridgeUrl" | "mainCameraName" | "mainCameraDeviceId" | "multiCameraMode" | "extraCameras">;
 const pickDraft = (config: BoothConfig): CameraDraft => ({
   countdownSeconds: config.countdownSeconds,
   captureVibe: config.captureVibe,
   beepEnabled: config.beepEnabled,
+  voiceGuide: config.voiceGuide,
   autoCaptureEnabled: config.autoCaptureEnabled,
   cameraMode: config.cameraMode,
   tetherBridgeUrl: config.tetherBridgeUrl,
@@ -259,6 +261,13 @@ export default function CameraSettings() {
             <input type="checkbox" checked={draft.beepEnabled} onChange={(e) => set("beepEnabled", e.target.checked)} />
             <span className="text-sm text-fg/70">Suara beep countdown</span>
           </label>
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="flex items-center gap-3">
+              <input type="checkbox" checked={draft.voiceGuide} onChange={(e) => set("voiceGuide", e.target.checked)} />
+              <span className="text-sm text-fg/70">Panduan suara (“Ready?”, “Foto terakhir!”, arahan tiap layar)</span>
+            </label>
+            <button type="button" onClick={() => { preloadVoice(); window.setTimeout(() => say("ready"), 300); }} className="rounded-lg border border-fg/15 px-3 py-1.5 text-xs font-semibold">Tes suara</button>
+          </div>
           <label className="flex items-center gap-3">
             <input type="checkbox" checked={draft.autoCaptureEnabled} onChange={(e) => set("autoCaptureEnabled", e.target.checked)} />
             <span className="text-sm text-fg/70">Jepret otomatis (kiosk lanjut sendiri ke foto berikutnya, tanpa perlu customer menekan tombol tiap kali)</span>

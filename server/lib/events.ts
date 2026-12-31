@@ -49,7 +49,8 @@ export const BRANDING_IMAGE_KEYS = ["logoUrl", "idleCoverUrl", "idleBannerUrl"] 
 const HEX = /^#[0-9a-fA-F]{6}$/;
 
 const CHOICES: Record<string, readonly string[]> = {
-  kioskStyle: ["default", "minimal", "immersive", "playful", "fun", "fullcam", "clean", "film", "cloud"],
+  kioskStyle: ["default", "minimal", "immersive", "playful", "fun", "fullcam", "clean", "film", "cloud", "fresh", "mono"],
+  stepBar: ["show", "hide"],
   idleLayout: ["center", "left", "fullbleed", "split"],
   packageLayout: ["grid", "list", "carousel"],
   captureLayout: ["panels", "fullscreen"],
@@ -59,7 +60,7 @@ const CHOICES: Record<string, readonly string[]> = {
   captureVibe: ["Electric", "Cotton Candy", "Ocean", "Sunset", "Mono"],
 };
 const SETTING_NUMBERS: Record<string, [number, number]> = { countdownSeconds: [1, 10], printCopies: [1, 10] };
-const SETTING_BOOLS = ["autoCaptureEnabled", "beepEnabled", "autoPrintEnabled", "animationsEnabled"];
+const SETTING_BOOLS = ["autoCaptureEnabled", "beepEnabled", "voiceGuide", "autoPrintEnabled", "animationsEnabled"];
 const SETTING_FEATURES = ["retake", "filters", "stickers", "advancedPhotoEditor", "frameChoice", "orientationChoice", "tutorialEnabled", "customerForm", "socialConsentPopup", "print", "shareQr", "download", "resultBrand"];
 
 /** Pure: the look and session settings an event overrides on the kiosk. Unknown or invalid entries are dropped. */

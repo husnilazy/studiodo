@@ -1,3 +1,4 @@
+import PickFavorites from "@/components/kiosk/butik/PickFavorites";
 import { fetchFrames } from "@/lib/framesCache";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "wouter";
@@ -373,6 +374,8 @@ export default function PreviewFoto() {
   // One time limit runs from the payment to the end of editing, so nobody holds up the queue. Arriving after it already ran out
   // (a long photo session) still leaves 45 s of editing.
   const deadline = useSessionDeadline(45);
+  // "Butik": with more shots than the frame holds, the guest first picks the ones to print.
+  const [picking, setPicking] = useState(() => config.kioskStyle === "mono" && Boolean(template) && photoUrls.filter(Boolean).length > (template?.slots.length ?? 0));
 
   // Framing of the selected photo inside its box: zoom and pan (rendered into the preview, the result and the print).
   const edit = photoEdits[selectedPhoto] ?? { zoom: 1, rotation: 0, offsetX: 0, offsetY: 0 };
@@ -742,6 +745,10 @@ export default function PreviewFoto() {
         {footers}
       </ScreenLayoutBoundary>
     );
+  }
+
+  if (picking && template) {
+    return <PickFavorites template={template} photoUrls={photoUrls} mirrored={outputMirrored} seconds={deadline.active ? deadline.remainingSeconds : null} onDone={goNext} onEdit={() => setPicking(false)} />;
   }
 
   return (

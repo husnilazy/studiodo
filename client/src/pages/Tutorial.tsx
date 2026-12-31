@@ -1,3 +1,5 @@
+import ButikTutorial from "@/components/kiosk/butik/ButikTutorial";
+import { resolveKioskStyle } from "@/lib/kioskStyles";
 import { useLocation } from "wouter";
 import { useBoothConfig } from "@/lib/boothConfigStore";
 import { STEP_DEFS, LOCKED_STEPS, getNextRoute, type KioskStepKey } from "@/lib/kioskFlow";
@@ -51,15 +53,23 @@ export default function Tutorial() {
     );
   }
 
+  if (resolveKioskStyle(config) === "mono" && !positionable?.editMode) {
+    return (
+      <ScreenLayoutBoundary screenKey="tutorial">
+        <ButikTutorial hasPackages={steps.includes("packages")} onBack={() => navigate("/")} onContinue={start} />
+      </ScreenLayoutBoundary>
+    );
+  }
+
   return (
     <ScreenLayoutBoundary screenKey="tutorial">
       <KioskPage className="pt-16">
         <ScreenTitle eyebrow="Panduan singkat" title="Cara menggunakan" subtitle="Ikuti langkah berikut. Kiosk akan memandu sampai fotomu siap dibawa pulang." />
 
         <Positionable id="step-list" type="system-steplist" label="Daftar Langkah">
-          <ol className="grid w-full max-w-5xl grid-cols-2 gap-4 md:grid-cols-4">
+          <ol className="k-steps grid w-full max-w-5xl grid-cols-2 gap-4 md:grid-cols-4">
             {steps.map((key, index) => (
-              <li key={key} className="glass-panel flex flex-col items-center gap-2 rounded-3xl p-6 text-center">
+              <li key={key} className="k-step glass-panel flex flex-col items-center gap-2 rounded-3xl p-6 text-center">
                 <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-accent/12 text-accent">
                   <Icon name={ICONS[key]} className="h-6 w-6" />
                 </span>

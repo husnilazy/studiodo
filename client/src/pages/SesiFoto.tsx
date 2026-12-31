@@ -1,3 +1,5 @@
+import { countdownClip, say } from "@/lib/voiceGuide";
+import { BrandLogo, TimerChip, darkPill } from "@/components/kiosk/butik/parts";
 import { useEffect, useRef, useState } from "react";
 import { pickVideoMime } from "@/lib/videoMime";
 import { useLocation } from "wouter";
@@ -581,7 +583,10 @@ export default function SesiFoto() {
     });
   }, [photoUrls, template, filter, templatePhotoMap, mirrorLiveView]);
 
-  const playBeep = () => {
+  const playBeep = (n?: number) => {
+    // A spoken digit replaces the beep.
+    const digit = config.voiceGuide && n ? countdownClip(n, config.countdownSeconds) : null;
+    if (digit) { say(digit); return; }
     if (!config.beepEnabled) return;
     const ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
     const osc = ctx.createOscillator();
@@ -1357,6 +1362,10 @@ export default function SesiFoto() {
     captureLockRef.current = true;
     setCaptureNotice(null);
     startSessionRecording();
+    // "Ready?" / "Foto selanjutnya!" finishes before the countdown starts.
+    const line = retakeTargetRef.current !== null || capturedCount === 0 ? "ready" : capturedCount >= totalPhotos - 1 ? "terakhir" : "selanjutnya";
+    const spoken = config.voiceGuide ? say(line) : 0;
+    const countIn = () => {
     if (sessionRecRef.current) pressTimesRef.current[currentSlot] = Math.round(performance.now() - sessionRecRef.current.startedAt);
     if (cameraMode === "tether") {
       setFocusing(true);
@@ -1375,7 +1384,7 @@ export default function SesiFoto() {
 
     let n = config.countdownSeconds;
     setCountdown(n);
-    playBeep();
+    playBeep(n);
     const interval = setInterval(() => {
       n -= 1;
       if (n <= 0) {
@@ -1388,10 +1397,26 @@ export default function SesiFoto() {
         });
       } else {
         setCountdown(n);
-        playBeep();
+        playBeep(n);
       }
     }, 1000);
+    };
+    if (spoken > 0) window.setTimeout(countIn, Math.min(spoken + 150, 3000));
+    else countIn();
   };
+
+  // A photo was picked to be taken again ("Ganti" here, or "Ulangi foto" on the edit screen): acknowledge it.
+  useEffect(() => {
+    if (!config.voiceGuide || retakeTarget === null || isEditMode) return;
+    say("ulang");
+  }, [retakeTarget, config.voiceGuide, isEditMode]);
+
+  // Every photo taken: say so once.
+  useEffect(() => {
+    if (!config.voiceGuide || !sessionComplete || isEditMode) return;
+    const timer = window.setTimeout(() => say("lengkap"), 700);
+    return () => window.clearTimeout(timer);
+  }, [sessionComplete, config.voiceGuide, isEditMode]);
 
   // Auto-capture: fires startCountdown itself after a short pause instead of
   // waiting for a shutter tap, for every shot including the first — camera
@@ -1812,6 +1837,46 @@ export default function SesiFoto() {
   }
 
   // =================================================================================================================
+  // "Butik": the live view alone on a white print mat, the studio's name and the clock above it.
+  // =================================================================================================================
+  if (styleId === "mono") {
+    const allTaken = sessionComplete && retakeTarget === null;
+    return (
+      <ScreenLayoutBoundary screenKey="capture">
+        <div className="kinetic-page kinetic-page-session relative flex h-full min-h-0 w-full flex-col overflow-hidden px-[5vw] pb-[4vh] pt-[5vh] text-fg">
+          {modeChooser}
+          <header className="flex shrink-0 items-center justify-between gap-4">
+            <BrandLogo />
+            <div className="flex items-center gap-3">{eventTimerEnabled && <TimerChip seconds={remainingSeconds} />}</div>
+          </header>
+          <div className="mx-auto mt-[3vh] flex min-h-0 w-full max-w-[74vw] flex-1 flex-col bg-surface p-[2.2vh] pb-[1.6vh] shadow-[0_12px_34px_rgba(20,24,33,0.12)] portrait:max-w-full">
+            <div ref={previewContainerRef} className="relative flex min-h-0 flex-1 items-center justify-center">
+              <div style={{ width: previewSize?.width, height: previewSize?.height }} className="relative max-h-full max-w-full overflow-hidden rounded-[0.6vh] bg-black">
+                {liveSurface("contain")}
+                <div className="absolute right-3 top-3 z-30 flex items-center gap-2">{zoomControl}{mirrorButton}</div>
+                {retakeBanner && <div className="absolute inset-x-0 top-[4.25rem] z-30">{retakeBanner}</div>}
+                {captureNotice && <p className="pointer-events-none absolute inset-x-0 bottom-3 z-30 mx-auto w-fit rounded-full bg-black/70 px-4 py-2 text-sm text-amber-300">{captureNotice}</p>}
+                {filterControl("bottom-3 left-3")}
+              </div>
+            </div>
+            <div className="mt-[1.6vh] grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-3">
+              <div className="flex min-w-0 gap-2 overflow-x-auto [&>*]:shrink-0">{Array.from({ length: totalPhotos }).map((_, index) => renderSlot(index, "float"))}</div>
+              <button type="button" onClick={startCountdown} disabled={shutterDisabled} aria-label="Ambil foto" className="flex h-[9vh] w-[9vh] items-center justify-center rounded-full border-[0.4vh] border-fg p-[0.6vh] transition active:scale-95 disabled:opacity-30">
+                <span className="h-full w-full rounded-full bg-fg" />
+              </button>
+              <div className="flex items-center justify-end gap-[1.6vw]">
+                <p className="text-[2.1vh]"><span className="font-display text-[3.4vh] font-semibold">{capturedCount}/{totalPhotos}</span> foto</p>
+                {allTaken && <button type="button" onClick={goToResult} className={darkPill}>Lanjut</button>}
+              </div>
+            </div>
+          </div>
+          {overlays}
+        </div>
+      </ScreenLayoutBoundary>
+    );
+  }
+
+  // =================================================================================================================
   // Layar penuh: the live view fills the screen; every control floats on top, transparent.
   // Photo slots stand in a column on the LEFT edge (never over the picture's middle).
   // =================================================================================================================
@@ -1871,7 +1936,7 @@ export default function SesiFoto() {
                   animate={{ scale: flash ? 1.03 : 1 }}
                   transition={{ duration: flash ? 0.18 : 0.4, ease: flash ? "easeOut" : "easeInOut" }}
                   style={{ width: previewSize?.width, height: previewSize?.height }}
-                  className="relative max-h-full max-w-full overflow-hidden rounded-3xl bg-[#0b0d16] shadow-2xl ring-1 ring-fg/10"
+                  className="k-mat relative max-h-full max-w-full overflow-hidden rounded-3xl bg-[#0b0d16] shadow-2xl ring-1 ring-fg/10"
                 >
                   {liveSurface("contain")}
                   <div className="absolute right-3 top-3 z-30 flex items-center gap-2">{zoomControl}{mirrorButton}</div>
@@ -1935,12 +2000,12 @@ export default function SesiFoto() {
         <main className="order-1 flex min-h-0 min-w-0 flex-col landscape:order-2">
           {/* The box's pixel size is computed in JS (ResizeObserver effect above) to match the camera feed's real aspect
               ratio — see previewContainerRef. */}
-          <div ref={previewContainerRef} className="relative flex min-h-[200px] flex-1 items-center justify-center overflow-hidden rounded-3xl bg-[#0b0d16] p-1 shadow-2xl ring-1 ring-fg/10">
+          <div ref={previewContainerRef} className="k-mat-stage relative flex min-h-[200px] flex-1 items-center justify-center overflow-hidden rounded-3xl bg-[#0b0d16] p-1 shadow-2xl ring-1 ring-fg/10">
             <motion.div
               animate={{ scale: flash ? 1.08 : 1 }}
               transition={{ duration: flash ? 0.18 : 0.4, ease: flash ? "easeOut" : "easeInOut" }}
               style={{ zIndex: flash ? 30 : "auto", width: previewSize?.width, height: previewSize?.height }}
-              className="relative max-h-full max-w-full overflow-hidden rounded-[1.3rem]"
+              className="k-mat relative max-h-full max-w-full overflow-hidden rounded-[1.3rem]"
             >
               {liveSurface("contain")}
               <div className="absolute right-3 top-3 z-30 flex items-center gap-2">{zoomControl}{mirrorButton}</div>

@@ -1,3 +1,5 @@
+import { BrandLogo, TimerChip } from "@/components/kiosk/butik/parts";
+import { useSessionDeadline } from "@/lib/useSessionDeadline";
 import { fetchFrames, peekFrames } from "@/lib/framesCache";
 import { useEffect, useMemo, useState } from "react";
 import { useLocation } from "wouter";
@@ -276,6 +278,8 @@ export default function PilihFrame() {
         )}
     </>
   );
+  const butik = useBoothConfig((s) => s.config.kioskStyle === "mono");
+  const clock = useSessionDeadline();
   const orientationTabs = (
     <>
             {/* Portrait / landscape: only when this booth actually has both kinds */}
@@ -336,7 +340,7 @@ export default function PilihFrame() {
                       initial={{ opacity: 0, y: 16 }}
                       animate={{ opacity: 1, y: 0 }}
                       transition={{ delay: Math.min(i, 8) * 0.04 }}
-                      className={`${free?.skin.card ? "shadow-lg" : "glass-panel"} relative flex flex-col text-left transition ${wide ? "gap-2 rounded-2xl p-2" : "gap-3 rounded-3xl p-3"} ${active ? "!border-accent shadow-[0_0_0_3px_var(--accent)]" : "hover:border-accent/50"}`}
+                      className={`k-frame-card ${free?.skin.card ? "shadow-lg" : "glass-panel"} relative flex flex-col text-left transition ${wide ? "gap-2 rounded-2xl p-2" : "gap-3 rounded-3xl p-3"} ${active ? "!border-accent shadow-[0_0_0_3px_var(--accent)]" : "hover:border-accent/50"}`}
                       // The outline of the chosen frame follows the tenant's marker color.
                       style={{ ...free?.skin.card, ...(active && (free?.skin.card || free?.skin.priceColor) ? { boxShadow: `0 0 0 4px ${free.skin.priceColor ?? "var(--accent)"}` } : null) }}
                     >
@@ -395,6 +399,41 @@ export default function PilihFrame() {
     );
   }
 
+  // "Butik": the strips stand in a row, the chosen one leans; arrows in the corners go back and on.
+  if (butik && !positionable?.editMode) {
+    const arrow = "flex h-[7vh] w-[9vh] items-center justify-center rounded-full bg-fg text-canvas transition active:scale-95 disabled:opacity-30";
+    return (
+      <ScreenLayoutBoundary screenKey="frame">
+        <div className="kinetic-page relative flex h-full min-h-0 w-full flex-col overflow-hidden px-[5vw] pb-[5vh] pt-[5vh] text-fg">
+          <header className="flex shrink-0 items-center justify-between gap-4"><BrandLogo />{clock.active && <TimerChip seconds={clock.remainingSeconds} />}</header>
+          <div className="mt-[2vh] flex shrink-0 flex-col items-center gap-[1vh]">{orientationTabs}{categoryChips}</div>
+          <div className="flex min-h-0 flex-1 items-center overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <div className="mx-auto flex items-center gap-[4vw] px-[2vw] py-[4vh]">
+              {loadingNotice}
+              {errorNotice}
+              {!loading && !loadError && visibleFrames.map((frame) => {
+                const active = selectedId === frame.id;
+                const ratio = frame.canvasWidth && frame.canvasHeight ? frame.canvasWidth / frame.canvasHeight : 2 / 3;
+                return (
+                  <button key={frame.id} type="button" onClick={() => setSelectedId(frame.id)} aria-pressed={active} aria-label={frame.name}
+                    className={`shrink-0 rounded-[3px] bg-surface p-[0.8vh] transition duration-300 ${active ? "-rotate-3 scale-105 shadow-[0_28px_44px_rgba(20,24,33,0.2)]" : "opacity-80 shadow-sm"}`}
+                    style={{ width: `calc(46vh * ${ratio} + 1.6vh)` }}>
+                    {renderPreview(frame)}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <footer className="grid shrink-0 grid-cols-3 items-center">
+            <div>{!paymentDone && <button type="button" onClick={back} aria-label="Kembali" className={arrow}><Icon name="arrow-left" className="h-[2.6vh] w-[2.6vh]" /></button>}</div>
+            <button type="button" onClick={() => choose(true)} className="justify-self-center text-[2vh] text-muted underline underline-offset-4">Tanpa frame</button>
+            <button type="button" onClick={() => choose()} disabled={!selected && !noFrameSelected} aria-label="Pilih frame ini" className={`${arrow} justify-self-end`}><Icon name="arrow-right" className="h-[2.6vh] w-[2.6vh]" /></button>
+          </footer>
+        </div>
+      </ScreenLayoutBoundary>
+    );
+  }
+
   return (
     <ScreenLayoutBoundary screenKey="frame">
       <div className="kinetic-page relative flex h-full min-h-0 w-full flex-col">
@@ -422,11 +461,12 @@ export default function PilihFrame() {
                 the old full-width bar stretched across the whole 1920px screen). */}
             {wide && (
               <aside className="glass-panel flex w-[clamp(420px,36vw,700px)] shrink-0 flex-col gap-4 rounded-[2rem] p-5">
-                <div className="flex min-h-0 flex-1 flex-col items-center justify-center">
+                {/* The preview is sized from the space it has: a fixed share of the screen height used to spill over the buttons. */}
+                <div className="flex min-h-0 flex-1 flex-col items-center justify-center" style={{ containerType: "size" }}>
                   {selected && !noFrameSelected ? (
                     <>
-                      {renderPreview(selected, true)}
-                      <p className="mt-4 max-w-full shrink-0 truncate text-center font-display text-xl font-semibold">{selected.name}</p>
+                      {renderPreview(selected, true, true)}
+                      <p className="mt-2 max-w-full shrink-0 truncate text-center font-display text-xl font-semibold">{selected.name}</p>
                     </>
                   ) : (
                     <div className="flex flex-col items-center gap-3 px-6 text-center">

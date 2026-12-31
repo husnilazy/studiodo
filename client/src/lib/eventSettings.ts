@@ -13,7 +13,7 @@ export function eventOverlay(settings: EventSettings, base: Record<string, unkno
   const patch: Record<string, unknown> = {};
   const style = typeof kioskStyle === "string" ? KIOSK_STYLES[kioskStyle as KioskStyleId] : undefined;
   if (style) {
-    Object.assign(patch, style.palette, { kioskStyle, idleLayout: "auto", packageLayout: "auto", captureLayout: "auto" });
+    Object.assign(patch, style.palette, { kioskStyle, stepBar: "auto", idleLayout: "auto", packageLayout: "auto", captureLayout: "auto" });
     for (const key of STYLE_CLEARS) patch[key] = defaults[key];
   }
   Object.assign(patch, rest);

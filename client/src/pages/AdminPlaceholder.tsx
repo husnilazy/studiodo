@@ -212,6 +212,21 @@ function StyleThumb({ id }: { id: KioskStyleId }) {
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5"><div className="h-9 w-[54%] rounded-2xl bg-white/80 shadow-md" /><div className="mt-1 h-4 w-[34%] rounded-full" style={{ background: `linear-gradient(180deg, ${pal.accentColor}bb, ${pal.accentColor})` }} /></div>
         </>
       )}
+      {id === "fresh" && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2" style={{ background: "#15163a", backgroundImage: "radial-gradient(rgba(255,255,255,.14) 1px, transparent 1.4px)", backgroundSize: "9px 9px" }}>
+          <div className="h-2.5 w-[46%] rounded-full bg-white/90" />
+          <div className="flex h-5 w-[58%] items-center rounded-full bg-white p-0.5"><span className="h-4 w-4 rounded-full" style={{ background: pal.accentColor }} /></div>
+        </div>
+      )}
+      {id === "mono" && (
+        <div className="absolute inset-0 flex items-center justify-center" style={{ background: pal.backgroundColor }}>
+          <div className="flex h-[82%] w-[82%] flex-col items-center justify-center gap-2 rounded-xl" style={{ background: pal.surfaceColor }}>
+            <div className="h-1.5 w-[44%] rounded-full" style={{ background: pal.textColor }} />
+            <div className="flex gap-1.5">{[0, 1, 2].map((n) => <span key={n} className="h-8 w-7 rounded-md border" style={{ borderColor: `${pal.textColor}33` }} />)}</div>
+            <div className="h-3.5 w-[30%] rounded-full" style={{ background: pal.accentColor }} />
+          </div>
+        </div>
+      )}
       {id === "playful" && (
         <>
           <div className="absolute inset-y-0 left-0 w-1/2" style={{ background: pal.accentColor }}>
@@ -327,7 +342,7 @@ export default function AdminPlaceholder({ onOpenAdvance }: { onOpenAdvance?: ()
                           key={id}
                           type="button"
                           aria-pressed={active}
-                          onClick={() => update({ kioskStyle: id, idleLayout: "auto", packageLayout: "auto", captureLayout: "auto", ...(styleWithPalette ? { ...def.palette } : {}) })}
+                          onClick={() => update({ kioskStyle: id, stepBar: "auto", idleLayout: "auto", packageLayout: "auto", captureLayout: "auto", ...(styleWithPalette ? { ...def.palette } : {}) })}
                           className={`flex flex-col gap-3 rounded-2xl border p-3 text-left transition ${active ? "border-accent bg-accent/[0.08] ring-2 ring-accent/30" : "border-fg/10 hover:border-fg/30"}`}
                         >
                           <StyleThumb id={id} />
@@ -342,6 +357,13 @@ export default function AdminPlaceholder({ onOpenAdvance }: { onOpenAdvance?: ()
                   </div>
                   <div className="mt-4">
                     <Switch checked={styleWithPalette} onChange={setStyleWithPalette} label="Ikut pasang warna, huruf & bentuk tombol bawaan gaya" hint="Matikan bila ingin mempertahankan warna kamu sendiri dan hanya mengganti tata letak." />
+                  </div>
+                </Card>
+                <Card title="Bar langkah di atas" description="Indikator “langkah 3 dari 7” di bagian atas layar pelanggan. Berlaku untuk gaya apa pun.">
+                  <div className="grid grid-cols-3 gap-2.5">
+                    {([["auto", "Ikuti gaya"], ["show", "Tampil"], ["hide", "Sembunyi"]] as const).map(([value, label]) => (
+                      <button key={value} type="button" aria-pressed={(config.stepBar ?? "auto") === value} onClick={() => set("stepBar", value)} className={`rounded-2xl border p-3 text-sm font-semibold transition ${(config.stepBar ?? "auto") === value ? "border-accent bg-accent/[0.08]" : "border-fg/10 hover:border-fg/30"}`}>{label}</button>
+                    ))}
                   </div>
                 </Card>
                 <Card title="Tata letak layar awal" description="Otomatis mengikuti gaya. Pilih manual bila ingin mencampur, misalnya gaya Minimalis dengan layar awal layar penuh.">

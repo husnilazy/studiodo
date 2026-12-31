@@ -195,12 +195,12 @@ const KIOSK_CONFIG_STRINGS = [
   "eventName", "eventDescription", "eventStartAt", "eventEndAt", "buttonStyle", "kioskDensity", "sessionLayout", "backgroundStyle",
   "backgroundGradientStart", "backgroundGradientEnd", "promoText", "idleStartText", "idleHeadline", "idleSubheadline",
   "packageHeadline", "orientationHeadline", "paymentHeadline", "captureHeadline", "previewHeadline", "frameHeadline", "resultHeadline",
-  "idleCoverType", "captureVibe", "kioskStyle", "idleLayout", "packageLayout", "captureLayout", "socialYoutube", "hashtag", "stripLayout", "stripTemplate",
+  "idleCoverType", "captureVibe", "kioskStyle", "stepBar", "idleLayout", "packageLayout", "captureLayout", "socialYoutube", "hashtag", "stripLayout", "stripTemplate",
 ] as const;
 const KIOSK_CONFIG_NUMBERS = ["logoScale", "keyboardScale", "countdownSeconds", "sessionTimerMinutes", "eventSessionTimerMinutes", "eventMaxPhotosPerSession", "maxPhotosPerSession", "printCopies"] as const;
 const KIOSK_CONFIG_BOOLS = [
   "eventEnabled", "eventFreeEntry", "eventTimerEnabled", "eventHasGif", "eventHasVideo", "backgroundGradientEnabled", "animationsEnabled",
-  "idleBannerEnabled", "beepEnabled", "autoCaptureEnabled", "qrisEnabled", "outputPresetEnabled", "autoPrintEnabled",
+  "idleBannerEnabled", "beepEnabled", "voiceGuide", "autoCaptureEnabled", "qrisEnabled", "outputPresetEnabled", "autoPrintEnabled",
 ] as const;
 // Images arrive as data: URIs from the browser; they are moved to file storage (same as package thumbnails) so this
 // row stays small and the kiosks load a normal URL.
@@ -222,7 +222,7 @@ async function storeImage(tenantId: string, value: unknown): Promise<string | nu
   return saveUploadedFile(tenantId, { buffer, originalname: `branding${extension}`, mimetype }, "branding", extension);
 }
 
-const DESIGN_KEY = /(Color|Headline|Subheadline|Layout|Design|Url)$|^(brandName|tagline|promoText|idleStartText|idleCoverType|idleBannerEnabled|logoScale|keyboardScale|fontFamily|themeMode|fontPairing|buttonStyle|kioskDensity|backgroundStyle|backgroundGradient[A-Za-z]*|animationsEnabled|captureVibe|kioskStyle|brandTheme|customFonts|screenBackgrounds|enabledPages)$/;
+const DESIGN_KEY = /(Color|Headline|Subheadline|Layout|Design|Url)$|^(brandName|tagline|promoText|idleStartText|idleCoverType|idleBannerEnabled|logoScale|keyboardScale|fontFamily|themeMode|fontPairing|buttonStyle|kioskDensity|backgroundStyle|backgroundGradient[A-Za-z]*|animationsEnabled|captureVibe|kioskStyle|stepBar|brandTheme|customFonts|screenBackgrounds|enabledPages)$/;
 const NOT_DESIGN = new Set(["stripLayout", "websiteUrl"]); // paper layout and contact info are the tenant's
 const isDesignKey = (key: string) => DESIGN_KEY.test(key) && !NOT_DESIGN.has(key);
 
