@@ -65,6 +65,9 @@ export const TOUR_STEPS: TourStep[] = [
   { id: "voucher-numbered", since: "0.1.60", section: "events", title: "Kode voucher berurutan", body: "Di dashboard event → Voucher, buat kode mengikuti tiket penyelenggara, mis. PB-001 sampai PB-100. Awalan, rentang nomor, jumlah digit, dan akhiran bisa diatur." },
   { id: "new-styles", since: "0.1.61", section: "control", title: "Gaya baru: Studio Segar & Butik", body: "Dua gaya kiosk baru ada di Tampilan Kiosk. Butik punya tombol geser, panduan kartu map, dan tamu bisa memilih foto favorit kalau jepretan lebih banyak dari kotak frame. Bar langkah di atas layar sekarang bisa ditampilkan atau disembunyikan." },
   { id: "voice-guide", since: "0.1.61", section: "kiosk", kioskSubtab: "camera", title: "Panduan suara", body: "Centang “Panduan suara” supaya booth memandu tamu: Ready, hitung mundur, foto selanjutnya, sampai hasil. Tanpa centang itu, bunyi bip seperti biasa." },
+  { id: "event-report", since: "0.1.62", section: "events", title: "Laporan event", body: "Dashboard event → Laporan: bayar QRIS, cash, voucher pengunjung, voucher karyawan, dan cetak tambahan dipisah. Ketuk kode sesi untuk melihat foto tamunya, lalu unduh PDF atau CSV. Bagi hasil per event diatur di Atur event." },
+  { id: "cash-code", since: "0.1.62", section: "events", title: "Kode cash & voucher karyawan", body: "Dashboard event → Voucher & kode cash: buat kode yang mudah diketik petugas setelah menerima uang tunai. Bisa dipakai berkali-kali dan tercatat sebagai cash. Voucher karyawan dicatat terpisah dan tidak dihitung pemasukan." },
+  { id: "event-public-gallery", since: "0.1.62", section: "events", title: "Link galeri publik", body: "Dashboard event → Galeri & cetak → Buat link publik. Tamu membuka link atau scan QR, mencari fotonya sendiri, lalu mengunduh. Hanya hasil berframe yang tampil, dan link bisa dimatikan kapan saja." },
 ];
 
 const seenKey = (tenantId: string) => `studiodo-tour-seen:${tenantId || "-"}`;
