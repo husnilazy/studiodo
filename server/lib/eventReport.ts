@@ -1,8 +1,9 @@
 import { and, asc, eq } from "drizzle-orm";
 import puppeteer from "puppeteer-core";
 import { db } from "../db/client.js";
-import { kioskKeys, paymentRecords, revenueShares, sessions, voucherRedemptions, vouchers, type EventShare } from "../db/schema.js";
+import { kioskKeys, paymentRecords, revenueShares, sessions, tenants, voucherRedemptions, vouchers, type EventShare } from "../db/schema.js";
 import { wibDay } from "./pos.js";
+import { recordPayment } from "./moneyBook.js";
 import { findChrome } from "./contentStudio/render.js";
 import type { EventRow } from "./events.js";
 
@@ -18,7 +19,8 @@ export interface ReportSession {
   id: string; createdAt: Date; kioskKeyId: string | null; paymentStatus: string; paymentMethod: string;
   voucherCode: string | null; shareUrl: string | null; photos: number; extraPrints: number;
 }
-export interface ReportMoney { sessionId: string | null; source: string; method: string; amount: number; flag: string | null }
+/** `source: "refund"` rows carry a negative amount; `reason` is why the money went back. */
+export interface ReportMoney { sessionId: string | null; source: string; method: string; amount: number; flag: string | null; reason?: string | null }
 export interface ReportRedemption { sessionId: string | null; purpose: string; voucherType: string; code: string; finalAmount: number }
 /** A booth agreement from Finance → Bagi Hasil, used when the event has no sharing of its own. */
 export interface BoothAgreement {
@@ -28,7 +30,8 @@ export interface BoothAgreement {
 
 export interface ReportRow {
   sessionId: string; code: string; at: string; booth: string; category: PayCategory; voucherCode: string | null;
-  qris: number; cash: number; other: number; extraSheets: number; extra: number; gross: number; partner: number; owner: number;
+  /** qris / cash / other are what was received; `refund` is what went back; gross is the difference. */
+  qris: number; cash: number; other: number; refund: number; refundReason: string | null; extraSheets: number; extra: number; gross: number; partner: number; owner: number;
   photos: number; shareUrl: string | null;
 }
 export interface ReportTotals {
@@ -36,12 +39,14 @@ export interface ReportTotals {
   qris: { count: number; amount: number }; cash: { count: number; amount: number }; other: { count: number; amount: number };
   voucher: { count: number }; staff: { count: number }; free: { count: number };
   extraPrint: { sheets: number; amount: number };
+  refund: { count: number; amount: number };
   gross: number; partner: number; owner: number;
 }
 export interface VoucherUse { code: string; category: "voucher" | "staff" | "cash"; uses: number; amount: number; sessions: { sessionId: string; code: string }[] }
 export interface EventReport {
-  eventName: string; from: string | null; to: string | null; generatedAt: string;
-  sharing: { source: "event" | "booth" | "none"; partnerName: string; rule: string };
+  eventName: string; issuer: string; from: string | null; to: string | null; generatedAt: string;
+  /** `perSession`: the fixed amount per paid session, when that is how the one partner is paid (else null). */
+  sharing: { source: "event" | "booth" | "none"; partnerName: string; rule: string; perSession: number | null };
   totals: ReportTotals; rows: ReportRow[]; vouchers: VoucherUse[];
 }
 
@@ -74,7 +79,7 @@ function boothPartner(agreements: BoothAgreement[], row: Pick<ReportRow, "gross"
 
 export function buildEventReport(input: {
   eventName: string; sessions: ReportSession[]; money: ReportMoney[]; redemptions: ReportRedemption[];
-  share: EventShare | null; agreements: BoothAgreement[]; booths: Map<string, string>; from?: string | null; to?: string | null; now?: Date;
+  share: EventShare | null; agreements: BoothAgreement[]; booths: Map<string, string>; from?: string | null; to?: string | null; now?: Date; issuer?: string;
 }): EventReport {
   const { share, agreements, booths, from = null, to = null } = input;
   const moneyOf = new Map<string, ReportMoney[]>();
@@ -85,7 +90,7 @@ export function buildEventReport(input: {
 
   const totals: ReportTotals = {
     sessions: 0, paidSessions: 0, unpaid: 0, qris: { count: 0, amount: 0 }, cash: { count: 0, amount: 0 }, other: { count: 0, amount: 0 },
-    voucher: { count: 0 }, staff: { count: 0 }, free: { count: 0 }, extraPrint: { sheets: 0, amount: 0 }, gross: 0, partner: 0, owner: 0,
+    voucher: { count: 0 }, staff: { count: 0 }, free: { count: 0 }, extraPrint: { sheets: 0, amount: 0 }, refund: { count: 0, amount: 0 }, gross: 0, partner: 0, owner: 0,
   };
   const rows: ReportRow[] = [];
   const voucherUse = new Map<string, VoucherUse>();
@@ -93,11 +98,14 @@ export function buildEventReport(input: {
   for (const s of [...input.sessions].sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())) {
     const day = wibDay(s.createdAt);
     if ((from && day < from) || (to && day > to)) continue;
-    const money = moneyOf.get(s.id) ?? [];
+    const booked = moneyOf.get(s.id) ?? [];
+    const money = booked.filter((m) => m.source !== "refund");
+    const returned = booked.filter((m) => m.source === "refund");
+    const refund = returned.reduce((sum, m) => sum - m.amount, 0);
     const uses = usesOf.get(s.id) ?? [];
     const paid = s.paymentStatus === "success";
     // An extra print being paid for leaves the session "pending" for a moment: money or a redemption still makes it a real session.
-    if (!paid && money.length === 0 && uses.length === 0) { totals.unpaid += 1; continue; }
+    if (!paid && booked.length === 0 && uses.length === 0) { totals.unpaid += 1; continue; }
 
     let qris = 0, cash = 0, other = 0, extra = 0;
     const add = (method: string, amount: number) => {
@@ -133,14 +141,16 @@ export function buildEventReport(input: {
     const row: ReportRow = {
       sessionId: s.id, code: sessionCode(s.id), at: s.createdAt.toISOString(), booth: s.kioskKeyId ? booths.get(s.kioskKeyId) ?? "Booth dihapus" : "Tanpa booth",
       category, voucherCode: sessionUses[0]?.code ?? (category === "free" ? null : s.voucherCode),
-      qris, cash, other, extraSheets: s.extraPrints, extra, gross: qris + cash + other, partner: 0, owner: 0, photos: s.photos, shareUrl: s.shareUrl,
+      qris, cash, other, refund, refundReason: returned[0]?.reason ?? null, extraSheets: s.extraPrints, extra, gross: qris + cash + other - refund, partner: 0, owner: 0, photos: s.photos, shareUrl: s.shareUrl,
     };
-    row.partner = share ? eventPartner(share, row) : boothPartner(agreements, row, s.kioskKeyId, day);
+    // A refunded session earns the partner nothing.
+    row.partner = refund > 0 ? 0 : share ? eventPartner(share, row) : boothPartner(agreements, row, s.kioskKeyId, day);
     row.owner = row.gross - row.partner;
     rows.push(row);
 
     totals.sessions += 1;
-    if (row.gross - row.extra > 0) totals.paidSessions += 1;
+    if (row.gross > 0 && qris + cash + other - extra > 0 && refund === 0) totals.paidSessions += 1;
+    if (refund > 0) { totals.refund.count += 1; totals.refund.amount += refund; }
     totals[category].count += 1;
     totals.qris.amount += qris - extraOf(money, uses, "qris");
     totals.cash.amount += cash - extraOf(money, uses, "cash");
@@ -160,13 +170,13 @@ export function buildEventReport(input: {
     }
   }
 
-  const sharing = share
-    ? { source: "event" as const, partnerName: share.partnerName, rule: shareRule(share) }
+  const sharing: EventReport["sharing"] = share
+    ? { source: "event", partnerName: share.partnerName, rule: shareRule(share), perSession: share.mode === "fixed" ? share.value : null }
     : agreements.length > 0
-      ? { source: "booth" as const, partnerName: agreements.map((a) => a.partnerName).join(", "), rule: agreements.map((a) => `${a.partnerName}: ${a.fixedAmount ? `${rp(a.fixedAmount)} per sesi berbayar` : `${a.sharePercent}%`}`).join("; ") }
-      : { source: "none" as const, partnerName: "", rule: "" };
+      ? { source: "booth", partnerName: agreements.map((a) => a.partnerName).join(", "), rule: agreements.map((a) => `${a.partnerName}: ${a.fixedAmount ? `${rp(a.fixedAmount)} per sesi berbayar` : `${a.sharePercent}%`}`).join("; "), perSession: agreements.length === 1 ? agreements[0].fixedAmount : null }
+      : { source: "none", partnerName: "", rule: "", perSession: null };
 
-  return { eventName: input.eventName, from, to, generatedAt: (input.now ?? new Date()).toISOString(), sharing, totals, rows, vouchers: [...voucherUse.values()].sort((a, b) => b.uses - a.uses) };
+  return { eventName: input.eventName, issuer: input.issuer?.trim() || "Penyelenggara", from, to, generatedAt: (input.now ?? new Date()).toISOString(), sharing, totals, rows, vouchers: [...voucherUse.values()].sort((a, b) => b.uses - a.uses) };
 }
 
 /** The part of one bucket that was extra prints, so the QRIS / cash totals and the extra-print total never count a rupiah twice. */
@@ -188,24 +198,26 @@ export function parseReportRange(from: unknown, to: unknown): { from: string | n
 
 export async function loadEventReport(tenantId: string, event: EventRow, range: { from: string | null; to: string | null } = { from: null, to: null }): Promise<EventReport> {
   const inEvent = and(eq(sessions.eventId, event.id), eq(sessions.tenantId, tenantId));
-  const [rows, money, uses, booths, agreements] = await Promise.all([
+  const [rows, money, uses, booths, agreements, [tenant]] = await Promise.all([
     db.select({
       id: sessions.id, createdAt: sessions.createdAt, kioskKeyId: sessions.kioskKeyId, paymentStatus: sessions.paymentStatus, paymentMethod: sessions.paymentMethod,
       voucherCode: sessions.voucherCode, shareUrl: sessions.shareUrl, photoUrls: sessions.photoUrls, extraPrints: sessions.additionalPrintsPaid,
     }).from(sessions).where(inEvent),
-    db.select({ sessionId: paymentRecords.sessionId, source: paymentRecords.source, method: paymentRecords.method, amount: paymentRecords.amount, flag: paymentRecords.flag })
+    db.select({ sessionId: paymentRecords.sessionId, source: paymentRecords.source, method: paymentRecords.method, amount: paymentRecords.amount, flag: paymentRecords.flag, details: paymentRecords.gatewayDetails })
       .from(paymentRecords).innerJoin(sessions, eq(sessions.id, paymentRecords.sessionId)).where(and(inEvent, eq(paymentRecords.tenantId, tenantId))),
     db.select({ sessionId: voucherRedemptions.sessionId, purpose: voucherRedemptions.redemptionPurpose, voucherType: vouchers.voucherType, code: vouchers.code, finalAmount: voucherRedemptions.finalAmount })
       .from(voucherRedemptions).innerJoin(vouchers, eq(vouchers.id, voucherRedemptions.voucherId)).innerJoin(sessions, eq(sessions.id, voucherRedemptions.sessionId))
       .where(and(inEvent, eq(voucherRedemptions.tenantId, tenantId))).orderBy(asc(voucherRedemptions.redeemedAt)),
     db.select({ id: kioskKeys.id, label: kioskKeys.label }).from(kioskKeys).where(eq(kioskKeys.tenantId, tenantId)),
     event.revenueShare ? Promise.resolve([]) : db.select().from(revenueShares).where(and(eq(revenueShares.tenantId, tenantId), eq(revenueShares.active, true))),
+    db.select({ name: tenants.name }).from(tenants).where(eq(tenants.id, tenantId)),
   ]);
   const usedBooths = new Set(rows.map((r) => r.kioskKeyId));
   return buildEventReport({
     eventName: event.name,
+    issuer: tenant?.name,
     sessions: rows.map((r) => ({ ...r, photos: Array.isArray(r.photoUrls) ? r.photoUrls.length : 0 })),
-    money: money.map((m) => ({ ...m, amount: Number(m.amount) })),
+    money: money.map(({ details, ...m }) => ({ ...m, amount: Number(m.amount), reason: details?.reason ?? null })),
     redemptions: uses.map((u) => ({ ...u, finalAmount: Number(u.finalAmount) })),
     share: event.revenueShare ?? null,
     // Only agreements that can apply to a booth this event actually ran on are mentioned.
@@ -218,56 +230,138 @@ export async function loadEventReport(tenantId: string, event: EventRow, range: 
   });
 }
 
+// ---- Refund -------------------------------------------------------------------------------------------------------------
+
+/**
+ * Records that ALL the money of one event session was given back (e.g. cancelled because of rain). Bookkeeping only: the app
+ * moves no money and leaves the wallet ledger alone — the tenant pays the guest themselves. One refund per session.
+ */
+export async function refundEventSession(tenantId: string, event: EventRow, sessionId: string, reason: string, by: string): Promise<{ amount: number } | { error: string; status: number }> {
+  const why = reason.trim().slice(0, 200);
+  if (!why) return { error: "Alasan refund wajib diisi", status: 400 };
+  const row = (await loadEventReport(tenantId, event)).rows.find((r) => r.sessionId === sessionId);
+  if (!row) return { error: "Sesi tidak ditemukan", status: 404 };
+  if (row.refund > 0) return { error: "Sesi ini sudah direfund", status: 409 };
+  if (row.gross <= 0) return { error: "Sesi ini tidak punya uang yang bisa direfund", status: 400 };
+  const [session] = await db.select({ kioskKeyId: sessions.kioskKeyId }).from(sessions).where(and(eq(sessions.id, sessionId), eq(sessions.tenantId, tenantId)));
+  const written = await db.transaction(async (tx) => {
+    let count = 0;
+    for (const method of ["qris", "cash", "other"] as const) {
+      if (row[method] <= 0) continue;
+      const added = await recordPayment(tx, {
+        tenantId, ref: `refund:session:${sessionId}:${method}`, source: "refund", method, amount: (-row[method]).toFixed(2), sessionId,
+        kioskKeyId: session?.kioskKeyId ?? null, cashierName: by, gatewayRef: row.code, gatewayDetails: { reason: why },
+      });
+      if (added) count += 1;
+    }
+    return count;
+  });
+  // Two clicks at once: the unique ref lets only one of them write.
+  return written > 0 ? { amount: row.gross } : { error: "Sesi ini sudah direfund", status: 409 };
+}
+
 // ---- PDF ---------------------------------------------------------------------------------------------------------------
 
 const esc = (v: unknown) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const when = (iso: string) => new Date(iso).toLocaleString("id-ID", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" });
 
+const longDate = (d: Date) => d.toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Jakarta" });
+
+/** The days the report covers: the chosen range, else from the first to the last session in it. */
+function periodOf(r: EventReport): string {
+  const day = (d: string) => longDate(new Date(`${d}T12:00:00+07:00`));
+  const first = r.from ? day(r.from) : r.rows.length ? longDate(new Date(r.rows[0].at)) : null;
+  const last = r.to ? day(r.to) : r.rows.length ? longDate(new Date(r.rows[r.rows.length - 1].at)) : null;
+  if (!first || !last) return first ?? last ?? "Belum ada sesi";
+  return first === last ? first : `${first} – ${last}`;
+}
+
 /** `gallery`: session codes link to the guest's gallery. Off for a copy handed to someone who should not open guests' photos. */
 export function eventReportHtml(r: EventReport, gallery = true): string {
   const t = r.totals;
   const shared = r.sharing.source !== "none";
-  const code = (sessionId: string, label: string) => {
-    const url = gallery ? r.rows.find((x) => x.sessionId === sessionId)?.shareUrl : null;
-    return url && /^https?:/i.test(url) ? `<a href="${esc(url)}">${label}</a>` : label;
-  };
-  const summary: [string, string, string][] = [
-    ["Bayar QRIS", `${t.qris.count} sesi`, rp(t.qris.amount)],
-    ["Bayar cash", `${t.cash.count} sesi`, rp(t.cash.amount)],
-    ...(t.other.count ? [["Lainnya", `${t.other.count} sesi`, rp(t.other.amount)] as [string, string, string]] : []),
-    ["Voucher pengunjung", `${t.voucher.count} sesi`, "-"],
-    ["Voucher karyawan/gratis", `${t.staff.count} sesi`, "tidak dihitung"],
-    ...(t.free.count ? [["Event gratis", `${t.free.count} sesi`, "-"] as [string, string, string]] : []),
-    ["Cetak tambahan", `${t.extraPrint.sheets} lembar`, rp(t.extraPrint.amount)],
+  const partner = esc(r.sharing.partnerName);
+  const issuer = esc(r.issuer);
+  const partnerSessions = r.rows.filter((x) => x.partner > 0).length;
+  // "22 sesi × Rp 10.000" only when it really multiplies out (a heavily discounted session pays the partner less).
+  const basis = r.sharing.perSession && partnerSessions * r.sharing.perSession === t.partner
+    ? `${partnerSessions} sesi × ${rp(r.sharing.perSession)}`
+    : esc(r.sharing.rule);
+  const notShared = r.rows.filter((x) => x.gross === 0 && x.partner === 0 && x.refund === 0).length;
+  const incomeLabel = t.refund.count ? "Pemasukan bersih" : "Pemasukan kotor";
+  const manyBooths = new Set(r.rows.map((x) => x.booth)).size > 1;
+
+  const income: [string, string, number][] = [
+    ["Pembayaran QRIS", `${t.qris.count}`, t.qris.amount],
+    ["Pembayaran cash", `${t.cash.count}`, t.cash.amount],
+    ...(t.other.count || t.other.amount ? [["Pembayaran lain", `${t.other.count}`, t.other.amount] as [string, string, number]] : []),
+    ...(t.extraPrint.sheets || t.extraPrint.amount ? [[`Cetak tambahan (${t.extraPrint.sheets} lembar)`, "-", t.extraPrint.amount] as [string, string, number]] : []),
   ];
-  const period = r.from || r.to ? `${r.from ?? "awal"} s/d ${r.to ?? "sekarang"}` : "Seluruh event";
+  const activity = (["qris", "cash", "voucher", "staff", "free", "other"] as const)
+    .filter((c) => t[c].count > 0).map((c) => [CATEGORY_LABEL[c], t[c].count] as const);
+
+  const card = (label: string, amount: number, note: string, dark = false) =>
+    `<div class="card${dark ? " dark" : ""}"><span>${label}</span><b>${rp(amount)}</b><span>${note}</span></div>`;
+  const code = (x: ReportRow) =>
+    gallery && x.shareUrl && /^https?:/i.test(x.shareUrl) ? `<a href="${esc(x.shareUrl)}">${x.code}</a>` : x.code;
+  let section = 0;
+  const h2 = (title: string) => `<h2>${++section}. ${title}</h2>`;
+
   return `<!doctype html><html lang="id"><head><meta charset="utf-8"><title>Laporan ${esc(r.eventName)}</title><style>
-*{box-sizing:border-box}body{font-family:Arial,Helvetica,sans-serif;color:#161616;font-size:10px;margin:0}
-h1{font-size:18px;margin:0}h2{font-size:12px;margin:18px 0 6px}p{margin:3px 0;color:#555}
-table{width:100%;border-collapse:collapse}th,td{border-bottom:1px solid #ddd;padding:4px 5px;text-align:left;vertical-align:top}
-th{background:#f2f2f4;font-size:9px;text-transform:uppercase}td.n,th.n{text-align:right;white-space:nowrap}
-thead{display:table-header-group}tr{page-break-inside:avoid}a{color:#1d4ed8}
-.cards{display:flex;gap:8px;margin-top:10px}.card{flex:1;border:1px solid #ddd;border-radius:8px;padding:8px}.card b{display:block;font-size:15px;color:#161616}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:"Segoe UI",Arial,Helvetica,sans-serif;color:#17202a;font-size:10pt;line-height:1.45;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+header{display:flex;justify-content:space-between;align-items:flex-end;gap:12pt;border-bottom:2.5pt solid #17202a;padding-bottom:8pt}
+.brand{font-weight:800;letter-spacing:2pt;font-size:9pt;color:#5d6d7e;text-transform:uppercase}
+h1{font-size:18pt;line-height:1.2;margin-top:2pt}.meta{text-align:right;font-size:8.5pt;color:#5d6d7e;white-space:nowrap}
+h2{font-size:11pt;margin:13pt 0 4pt;break-after:avoid}
+.cards{display:flex;gap:8pt;margin-top:12pt}.card{flex:1;border:1pt solid #d5d8dc;border-radius:6pt;padding:9pt 11pt}
+.card.dark{background:#17202a;border-color:#17202a;color:#fff}.card span{display:block;font-size:8.5pt;opacity:.75}.card b{display:block;font-size:16pt}
+table{width:100%;border-collapse:collapse}thead{display:table-header-group}tr{break-inside:avoid}
+th{background:#eef0f2;text-align:left;font-size:8.5pt;padding:4pt 7pt}td{padding:3.6pt 7pt;border-bottom:.6pt solid #e1e4e7}
+.n{text-align:right;white-space:nowrap}tr.sum td{font-weight:700;border-top:1.2pt solid #17202a;border-bottom:1.2pt solid #17202a}
+.neg,tr.neg td{color:#a93226}
+.note{font-size:8.5pt;color:#5d6d7e;margin-top:5pt}
+.sign{display:flex;justify-content:space-between;margin-top:16pt;break-inside:avoid;text-align:center}.sign div{width:40%}
+.sign i{display:block;height:36pt;border-bottom:.8pt solid #17202a;margin-bottom:3pt}
+.detail{break-before:page}.detail h2{margin-top:0}.detail td{font-size:8.5pt}.mono{font-family:Consolas,monospace}a{color:#1d4ed8}
 </style></head><body>
-<h1>Laporan event: ${esc(r.eventName)}</h1>
-<p>Periode: ${esc(period)} · dibuat ${esc(when(r.generatedAt))} WIB</p>
+<header><div><div class="brand">${issuer}</div><h1>Laporan Event<br>${esc(r.eventName)}</h1></div>
+<div class="meta">Periode: ${esc(periodOf(r))}<br>Disusun: ${esc(when(r.generatedAt))} WIB</div></header>
+
 <div class="cards">
-<div class="card">Pemasukan kotor<b>${rp(t.gross)}</b>${t.sessions} sesi · ${t.paidSessions} berbayar</div>
-${shared ? `<div class="card">Bagian mitra<b>${rp(t.partner)}</b>${esc(r.sharing.partnerName)}</div><div class="card">Bagian saya<b>${rp(t.owner)}</b>setelah bagi hasil</div>` : ""}
+${card(incomeLabel, t.gross, `${t.paidSessions} sesi berbayar`)}
+${shared ? card(`Bagi hasil ${partner}`, t.partner, basis, true) + card(`Bagian ${issuer}`, t.owner, "setelah bagi hasil") : ""}
 </div>
-${shared ? `<p>Aturan bagi hasil: ${esc(r.sharing.rule)}.</p>` : ""}
-<h2>Ringkasan cara bayar</h2>
-<table><thead><tr><th>Jenis</th><th>Jumlah</th><th class="n">Nominal</th></tr></thead><tbody>
-${summary.map(([a, b, c]) => `<tr><td>${a}</td><td>${b}</td><td class="n">${c}</td></tr>`).join("")}
+
+${h2("Rekap pemasukan")}
+<table><thead><tr><th>Keterangan</th><th class="n">Sesi</th><th class="n">Jumlah</th></tr></thead><tbody>
+${income.map(([label, count, amount]) => `<tr><td>${label}</td><td class="n">${count}</td><td class="n">${rp(amount)}</td></tr>`).join("")}
+${t.refund.count ? `<tr class="neg"><td>Refund</td><td class="n">−${t.refund.count}</td><td class="n">− ${rp(t.refund.amount)}</td></tr>` : ""}
+<tr class="sum"><td>${incomeLabel}</td><td class="n">${t.qris.count + t.cash.count + t.other.count - t.refund.count}</td><td class="n">${rp(t.gross)}</td></tr>
 </tbody></table>
-${r.vouchers.length ? `<h2>Pemakaian voucher dan kode cash</h2><table><thead><tr><th>Kode</th><th>Jenis</th><th class="n">Dipakai</th><th class="n">Cash diterima</th><th>Kode sesi</th></tr></thead><tbody>
-${r.vouchers.map((v) => `<tr><td>${esc(v.code)}</td><td>${v.category === "staff" ? "Karyawan/gratis" : v.category === "cash" ? "Cash" : "Pengunjung"}</td><td class="n">${v.uses}×</td><td class="n">${v.category === "cash" ? rp(v.amount) : "-"}</td><td>${v.sessions.map((s) => code(s.sessionId, s.code)).join(", ")}</td></tr>`).join("")}
-</tbody></table>` : ""}
-<h2>Detail per sesi</h2>
-<table><thead><tr><th>Waktu (WIB)</th><th>Kode sesi</th><th>Booth</th><th>Cara bayar</th><th class="n">Cetak +</th><th class="n">Total</th>${shared ? '<th class="n">Mitra</th><th class="n">Saya</th>' : ""}</tr></thead><tbody>
-${r.rows.map((x) => `<tr><td>${esc(when(x.at))}</td><td>${code(x.sessionId, x.code)}</td><td>${esc(x.booth)}</td><td>${CATEGORY_LABEL[x.category]}${x.voucherCode ? ` (${esc(x.voucherCode)})` : ""}</td><td class="n">${x.extraSheets ? `${x.extraSheets} lbr` : "-"}</td><td class="n">${rp(x.gross)}</td>${shared ? `<td class="n">${rp(x.partner)}</td><td class="n">${rp(x.owner)}</td>` : ""}</tr>`).join("")}
-${r.rows.length === 0 ? `<tr><td colspan="${shared ? 8 : 6}">Belum ada sesi pada periode ini.</td></tr>` : ""}
+
+${shared ? `${h2("Perhitungan bagi hasil")}
+<table><thead><tr><th>Penerima</th><th>Dasar hitung</th><th class="n">Jumlah</th></tr></thead><tbody>
+<tr><td>${partner}</td><td>${basis}</td><td class="n">${rp(t.partner)}</td></tr>
+<tr><td>${issuer}</td><td>${rp(t.gross)} − ${rp(t.partner)}</td><td class="n">${rp(t.owner)}</td></tr>
+<tr class="sum"><td>Total</td><td></td><td class="n">${rp(t.gross)}</td></tr>
 </tbody></table>
+<div class="note">Aturan: ${esc(r.sharing.rule)}.${notShared ? ` ${notShared} sesi tanpa uang masuk (voucher/gratis) tidak dihitung untuk mitra.` : ""}${t.refund.count ? ` ${t.refund.count} sesi yang direfund tidak dihitung untuk mitra.` : ""}</div>` : ""}
+
+${h2("Aktivitas booth")}
+<table><thead><tr><th>Cara masuk</th><th class="n">Sesi</th></tr></thead><tbody>
+${activity.map(([label, count]) => `<tr><td>${label}</td><td class="n">${count}</td></tr>`).join("")}
+<tr class="sum"><td>Total sesi</td><td class="n">${t.sessions}</td></tr>
+</tbody></table>
+<div class="note">Cetak tambahan: ${t.extraPrint.sheets} lembar.${t.unpaid ? ` ${t.unpaid} sesi tidak selesai dibayar (tidak masuk hitungan).` : ""}${t.refund.count ? ` Jumlah sesi di atas termasuk ${t.refund.count} yang direfund.` : ""}</div>
+
+${shared ? `<div class="sign"><div>${issuer}<i></i>Nama &amp; tanggal</div><div>${partner}<i></i>Nama &amp; tanggal</div></div>` : ""}
+
+<section class="detail"><h2>Lampiran: rincian ${t.sessions} sesi</h2>
+<table><thead><tr><th>No</th><th>Waktu (WIB)</th><th>Kode sesi</th>${manyBooths ? "<th>Booth</th>" : ""}<th>Cara masuk</th><th class="n">Total</th>${shared ? '<th class="n">Mitra</th>' : ""}</tr></thead><tbody>
+${r.rows.map((x, i) => `<tr><td>${i + 1}</td><td>${esc(when(x.at))}</td><td class="mono">${code(x)}</td>${manyBooths ? `<td>${esc(x.booth)}</td>` : ""}<td>${CATEGORY_LABEL[x.category]}${x.voucherCode ? ` (${esc(x.voucherCode)})` : ""}${x.extraSheets ? ` + ${x.extraSheets} lbr` : ""}${x.refund ? ` · <span class="neg">Direfund ${rp(x.refund)}: ${esc(x.refundReason)}</span>` : ""}</td><td class="n">${rp(x.gross)}</td>${shared ? `<td class="n">${rp(x.partner)}</td>` : ""}</tr>`).join("")}
+${r.rows.length === 0 ? `<tr><td colspan="7">Belum ada sesi pada periode ini.</td></tr>` : ""}
+</tbody></table></section>
 </body></html>`;
 }
 
@@ -277,7 +371,10 @@ export async function renderReportPdf(html: string): Promise<Buffer> {
     const page = await browser.newPage();
     await page.setJavaScriptEnabled(false);
     await page.setContent(html, { waitUntil: "load" });
-    return Buffer.from(await page.pdf({ format: "A4", printBackground: true, margin: { top: "12mm", bottom: "14mm", left: "10mm", right: "10mm" } }));
+    return Buffer.from(await page.pdf({ format: "A4", printBackground: true, margin: { top: "14mm", bottom: "15mm", left: "13mm", right: "13mm" },
+      displayHeaderFooter: true, headerTemplate: "<span></span>",
+      footerTemplate: `<div style="width:100%;font-size:7pt;color:#808b96;text-align:right;padding:0 13mm">Halaman <span class="pageNumber"></span> dari <span class="totalPages"></span></div>`,
+    }));
   } finally {
     await browser.close();
   }

@@ -21,6 +21,23 @@ describe("buildEventReport", () => {
     expect(report.sharing).toMatchObject({ source: "booth", partnerName: "Kafe" });
   });
 
+  it("nets a refund, shows it on its own, and pays the partner nothing for that session", () => {
+    const report = buildEventReport({
+      ...base, sessions: [session("dddddddd-4", { paymentMethod: "qris" }), session("eeeeeeee-5", { paymentMethod: "qris" })],
+      money: [
+        { sessionId: "dddddddd-4", source: "session", method: "qris", amount: 35000, flag: null },
+        { sessionId: "eeeeeeee-5", source: "session", method: "qris", amount: 35000, flag: null },
+        { sessionId: "eeeeeeee-5", source: "additional_print", method: "qris", amount: 5000, flag: null },
+        { sessionId: "eeeeeeee-5", source: "refund", method: "qris", amount: -40000, flag: null, reason: "hujan <deras>" },
+      ],
+      redemptions: [], share: { partnerName: "Damar", mode: "fixed", value: 10000, includeExtraPrint: false, includeStaff: true, includeFree: true },
+    });
+    expect(report.totals).toMatchObject({ qris: { count: 2, amount: 70000 }, extraPrint: { amount: 5000 }, refund: { count: 1, amount: 40000 }, gross: 35000, partner: 10000, owner: 25000, paidSessions: 1 });
+    const html = eventReportHtml(report);
+    expect(html).toContain("Pemasukan bersih");
+    expect(html).toContain("hujan &lt;deras&gt;");
+  });
+
   it("escapes names in the printable report and can leave the gallery links out", () => {
     const report = buildEventReport({ ...base, sessions: [session("cccccccc-3")], money: [], redemptions: [] });
     expect(eventReportHtml(report)).toContain("Damar &lt;Valley&gt;");

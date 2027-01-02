@@ -81,6 +81,22 @@ describe.skipIf(!PGlite)("event kiosk flow (real SQL)", () => {
 
   afterAll(() => { server?.close(); holder.db = undefined; });
 
+  it("records one refund per event session and the report nets it", async () => {
+    const eventId = (await call("POST", "/events", event({ startsAt: new Date(Date.now() - 48 * HOUR).toISOString(), endsAt: new Date(Date.now() - 47 * HOUR).toISOString() }))).body.event.id as string;
+    const id = crypto.randomUUID();
+    await pg.exec(`
+      INSERT INTO sessions (id, tenant_id, event_id, kiosk_key_id, orientation, payment_status, payment_method) VALUES ('${id}', '${TENANT}', '${eventId}', '${BOOTH}', 'portrait', 'success', 'qris');
+      INSERT INTO payment_records (tenant_id, ref, source, method, amount, session_id) VALUES ('${TENANT}', 'doku:refund-test', 'session', 'qris', '35000', '${id}');
+    `);
+    const url = `/events/${eventId}/sessions/${id}/refund`;
+    expect((await call("POST", url, { reason: " " })).status).toBe(400);
+    expect(await call("POST", url, { reason: "hujan" })).toMatchObject({ status: 200, body: { amount: 35000 } });
+    expect((await call("POST", url, { reason: "hujan" })).status).toBe(409);
+    const report = (await call("GET", `/events/${eventId}/report`)).body;
+    expect(report.totals).toMatchObject({ qris: { count: 1, amount: 35000 }, refund: { count: 1, amount: 35000 }, gross: 0, paidSessions: 0 });
+    expect(report.rows[0]).toMatchObject({ refund: 35000, refundReason: "hujan", gross: 0 });
+  });
+
   it("a voucher-entry event: typed codes, idempotent session, only its own codes open it, its own print price", async () => {
     const created = await call("POST", "/events", event({ freeEntry: false, voucherOnly: true, extraPrintPrice: 5000, extraPrintMax: 3 }));
     expect(created.status).toBeLessThan(300);

@@ -229,7 +229,7 @@ async function creditExtraMoney(tenantId: string, sessionId: string, amount: num
     db.select({ ref: paymentRecords.ref, estimated: paymentRecords.estimated, flag: paymentRecords.flag }).from(paymentRecords).where(and(eq(paymentRecords.tenantId, tenantId), eq(paymentRecords.sessionId, sessionId))),
   ]);
   const hasOldHistory = Boolean(wallet) || records.some((r) => r.estimated);
-  const settledSinceTheBook = records.some((r) => r.ref !== recordRef && !r.estimated && !r.flag);
+  const settledSinceTheBook = records.some((r) => r.ref !== recordRef && !r.ref.startsWith("refund:") && !r.estimated && !r.flag);
   if (hasOldHistory && !settledSinceTheBook) {
     console.warn(`[wallet] Uang tambahan sesi ${sessionId} (Rp ${amount}) tidak otomatis dikreditkan: sesi berasal dari data lama. Periksa lalu koreksi manual bila perlu.`);
     return;

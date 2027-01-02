@@ -6,7 +6,7 @@ import { eventBooths, eventFrames, events, kioskKeys, sessions, templates, vouch
 import { requireAdminAuth } from "../middleware/adminAuth.js";
 import { VOUCHER_CATEGORIES } from "../lib/voucherRules.js";
 import { appBaseUrl } from "../lib/urls.js";
-import { eventReportHtml, loadEventReport, parseReportRange, renderReportPdf } from "../lib/eventReport.js";
+import { eventReportHtml, loadEventReport, parseReportRange, refundEventSession, renderReportPdf } from "../lib/eventReport.js";
 import { requireKioskAuth } from "../middleware/kioskAuth.js";
 import { validateUuidParam } from "../middleware/validateUuidParam.js";
 import { logEvent } from "../lib/platformEvents.js";
@@ -383,6 +383,17 @@ eventsRouter.get("/:id/report.pdf", admin, async (req, res) => {
     console.error("[event-report] PDF gagal dibuat", error);
     res.status(503).json({ error: "PDF belum bisa dibuat di server ini (butuh Google Chrome atau Edge). Pakai Unduh CSV dulu." });
   }
+});
+
+// POST /api/events/:id/sessions/:sessionId/refund {reason} — record that this session's money was given back
+eventsRouter.post("/:id/sessions/:sessionId/refund", admin, async (req, res) => {
+  const tenantId = req.tenantId!;
+  const sessionId = String(req.params.sessionId);
+  const event = await ownEvent(tenantId, String(req.params.id));
+  if (!event || !/^[0-9a-f-]{36}$/i.test(sessionId)) return res.status(404).json({ error: "Sesi tidak ditemukan" });
+  const result = await refundEventSession(tenantId, event, sessionId, String(req.body?.reason ?? ""), "Admin");
+  if ("error" in result) return res.status(result.status).json({ error: result.error });
+  res.json(result);
 });
 
 // GET /api/events/:id/sessions/:sessionId — one guest's results, opened from a session code in the report

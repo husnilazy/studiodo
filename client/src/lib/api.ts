@@ -604,6 +604,7 @@ export const api = {
   getEventGallery: (id: string, before?: string | null) => request<{ items: EventGalleryItem[]; next: string | null }>(`/events/${id}/gallery?limit=48${before ? `&before=${encodeURIComponent(before)}` : ""}`),
   getEventStats: (id: string) => request<EventStats>(`/events/${id}/stats`),
   getEventReport: (id: string, range: { from?: string; to?: string } = {}) => request<EventReportData>(`/events/${id}/report?${new URLSearchParams({ from: range.from ?? "", to: range.to ?? "" })}`),
+  refundEventSession: (id: string, sessionId: string, reason: string) => request<{ amount: number }>(`/events/${id}/sessions/${sessionId}/refund`, { method: "POST", body: JSON.stringify({ reason }) }),
   getEventReportPdf: async (id: string, options: { from?: string; to?: string; gallery: boolean }): Promise<Blob> => {
     const query = new URLSearchParams({ from: options.from ?? "", to: options.to ?? "", gallery: options.gallery ? "1" : "0" });
     const res = await fetch(`${getApiBaseUrl()}/events/${id}/report.pdf?${query}`, { cache: "no-store", headers: adminToken ? { Authorization: `Bearer ${adminToken}` } : undefined });
@@ -706,7 +707,7 @@ export interface EventShare { partnerName: string; mode: "fixed" | "percent"; va
 export type PayCategory = "qris" | "cash" | "voucher" | "staff" | "free" | "other";
 export interface EventReportRow {
   sessionId: string; code: string; at: string; booth: string; category: PayCategory; voucherCode: string | null;
-  qris: number; cash: number; other: number; extraSheets: number; extra: number; gross: number; partner: number; owner: number; photos: number; shareUrl: string | null;
+  qris: number; cash: number; other: number; extraSheets: number; extra: number; gross: number; refund: number; refundReason: string | null; partner: number; owner: number; photos: number; shareUrl: string | null;
 }
 export interface EventReportData {
   eventName: string; from: string | null; to: string | null; generatedAt: string;
@@ -715,7 +716,7 @@ export interface EventReportData {
     sessions: number; paidSessions: number; unpaid: number;
     qris: { count: number; amount: number }; cash: { count: number; amount: number }; other: { count: number; amount: number };
     voucher: { count: number }; staff: { count: number }; free: { count: number };
-    extraPrint: { sheets: number; amount: number }; gross: number; partner: number; owner: number;
+    extraPrint: { sheets: number; amount: number }; refund: { count: number; amount: number }; gross: number; partner: number; owner: number;
   };
   rows: EventReportRow[];
   vouchers: { code: string; category: "voucher" | "staff" | "cash"; uses: number; amount: number; sessions: { sessionId: string; code: string }[] }[];

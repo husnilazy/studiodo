@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, type EventGalleryItem, type EventItem, type EventReportData, type PayCategory } from "@/lib/api";
+import { api, type EventGalleryItem, type EventItem, type EventReportData, type EventReportRow, type PayCategory } from "@/lib/api";
 import { inputClass, panel } from "@/lib/adminUi";
 import { pushToast } from "@/lib/toastStore";
-import { downloadCsv, ghostButton, primaryButton, rupiah } from "@/components/finance/shared";
+import { downloadCsv, ghostButton, Modal, primaryButton, rupiah } from "@/components/finance/shared";
 import { ResultDialog } from "@/components/EventGallery";
 
 // Laporan event: how every session was paid, who used which voucher, and what the partner is owed. Every session code opens
@@ -35,6 +35,9 @@ export default function EventReport({ event }: { event: EventItem }) {
   const [gallery, setGallery] = useState(true);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [open, setOpen] = useState<EventGalleryItem | null>(null);
+  const [refunding, setRefunding] = useState<EventReportRow | null>(null);
+  const [reason, setReason] = useState("");
+  const [refundBusy, setRefundBusy] = useState(false);
 
   const load = useCallback(() => {
     let alive = true;
@@ -57,6 +60,17 @@ export default function EventReport({ event }: { event: EventItem }) {
     <button key={sessionId} type="button" onClick={() => void openSession(sessionId)} className="font-mono font-semibold text-accent underline underline-offset-2" title="Buka galeri tamu ini">{code}</button>
   );
 
+  const submitRefund = async () => {
+    if (!refunding || !reason.trim()) return;
+    setRefundBusy(true);
+    try {
+      await api.refundEventSession(event.id, refunding.sessionId, reason);
+      pushToast({ type: "success", title: "Refund dicatat", sub: `Sesi ${refunding.code} · ${rupiah(refunding.gross)}` });
+      setRefunding(null);
+      load();
+    } catch (e) { pushToast({ type: "error", title: "Refund gagal dicatat", sub: e instanceof Error ? e.message : undefined }); } finally { setRefundBusy(false); }
+  };
+
   const file = `laporan-${event.name.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}${from || to ? `-${from || "awal"}-sd-${to || "kini"}` : ""}`;
   const shared = data ? data.sharing.source !== "none" : false;
 
@@ -75,12 +89,13 @@ export default function EventReport({ event }: { event: EventItem }) {
       ["Voucher karyawan/gratis", t.staff.count, 0],
       ["Event gratis", t.free.count, 0],
       ["Cetak tambahan (lembar)", t.extraPrint.sheets, t.extraPrint.amount],
-      ["Pemasukan kotor", t.sessions, t.gross],
+      ["Refund (sudah dikurangi dari pemasukan)", t.refund.count, -t.refund.amount],
+      [t.refund.count ? "Pemasukan bersih" : "Pemasukan kotor", t.sessions, t.gross],
       ["Bagian mitra", "", t.partner],
       ["Bagian saya", "", t.owner],
       [],
-      ["Waktu", "Kode sesi", "Booth", "Cara bayar", "Kode voucher", "QRIS", "Cash", "Lainnya", "Lembar tambahan", "Total", "Bagian mitra", "Bagian saya", "Link galeri"],
-      ...data.rows.map((r) => [new Date(r.at).toLocaleString("id-ID"), r.code, r.booth, LABEL[r.category], r.voucherCode ?? "", r.qris, r.cash, r.other, r.extraSheets, r.gross, r.partner, r.owner, r.shareUrl ?? ""]),
+      ["Waktu", "Kode sesi", "Booth", "Cara bayar", "Kode voucher", "QRIS", "Cash", "Lainnya", "Lembar tambahan", "Refund", "Alasan refund", "Total", "Bagian mitra", "Bagian saya", "Link galeri"],
+      ...data.rows.map((r) => [new Date(r.at).toLocaleString("id-ID"), r.code, r.booth, LABEL[r.category], r.voucherCode ?? "", r.qris, r.cash, r.other, r.extraSheets, r.refund, r.refundReason ?? "", r.gross, r.partner, r.owner, r.shareUrl ?? ""]),
     ]);
   };
 
@@ -120,7 +135,7 @@ export default function EventReport({ event }: { event: EventItem }) {
       {data && t && (
         <>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
-            <Box label="Pemasukan kotor" value={rupiah(t.gross)} note={`${t.sessions} sesi · ${t.paidSessions} berbayar`} strong />
+            <Box label={t.refund.count ? "Pemasukan bersih" : "Pemasukan kotor"} value={rupiah(t.gross)} note={`${t.sessions} sesi · ${t.paidSessions} berbayar${t.refund.count ? ` · ${t.refund.count} refund (−${rupiah(t.refund.amount)})` : ""}`} strong />
             <Box label={shared ? `Bagian mitra · ${data.sharing.partnerName}` : "Bagian mitra"} value={shared ? rupiah(t.partner) : "-"} note={shared ? data.sharing.rule : "Atur lewat Atur event → Bagi hasil"} />
             <Box label="Bagian saya" value={rupiah(t.owner)} />
           </div>
@@ -173,7 +188,7 @@ export default function EventReport({ event }: { event: EventItem }) {
             <div className="mt-3 max-h-[32rem] overflow-auto">
               <table className="w-full min-w-[760px] text-sm [&_td.text-right]:whitespace-nowrap">
                 <thead className="sticky top-0 bg-surface text-xs uppercase tracking-wider text-fg/45">
-                  <tr><th className="px-3 py-2 text-left">Waktu</th><th className="px-3 py-2 text-left">Kode sesi</th><th className="px-3 py-2 text-left">Booth</th><th className="px-3 py-2 text-left">Cara bayar</th><th className="px-3 py-2 text-right">Cetak +</th><th className="px-3 py-2 text-right">Total</th>{shared && <><th className="px-3 py-2 text-right">Mitra</th><th className="px-3 py-2 text-right">Saya</th></>}</tr>
+                  <tr><th className="px-3 py-2 text-left">Waktu</th><th className="px-3 py-2 text-left">Kode sesi</th><th className="px-3 py-2 text-left">Booth</th><th className="px-3 py-2 text-left">Cara bayar</th><th className="px-3 py-2 text-right">Cetak +</th><th className="px-3 py-2 text-right">Total</th>{shared && <><th className="px-3 py-2 text-right">Mitra</th><th className="px-3 py-2 text-right">Saya</th></>}<th className="px-3 py-2 text-right">Refund</th></tr>
                 </thead>
                 <tbody>
                   {rows.map((r) => (
@@ -185,6 +200,10 @@ export default function EventReport({ event }: { event: EventItem }) {
                       <td className="px-3 py-2 text-right">{r.extraSheets ? `${r.extraSheets} lbr${r.extra ? ` · ${rupiah(r.extra)}` : ""}` : "-"}</td>
                       <td className="px-3 py-2 text-right font-semibold">{rupiah(r.gross)}</td>
                       {shared && <><td className="px-3 py-2 text-right">{rupiah(r.partner)}</td><td className="px-3 py-2 text-right">{rupiah(r.owner)}</td></>}
+                      <td className="px-3 py-2 text-right">
+                        {r.refund > 0 ? <span className="text-xs font-semibold text-red-500" title={r.refundReason ?? undefined}>Direfund {rupiah(r.refund)}</span>
+                          : r.gross > 0 ? <button type="button" onClick={() => { setReason(""); setRefunding(r); }} className="text-xs font-semibold text-red-500 underline underline-offset-2">Catat refund</button> : "-"}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -193,6 +212,18 @@ export default function EventReport({ event }: { event: EventItem }) {
             </div>
           </div>
         </>
+      )}
+
+      {refunding && (
+        <Modal title={`Refund sesi ${refunding.code}`} onClose={() => setRefunding(null)}>
+          <p className="text-sm text-fg/70">Catat bahwa <b>{rupiah(refunding.gross)}</b> dikembalikan ke tamu. Aplikasi hanya mencatat: uangnya kamu kembalikan sendiri.</p>
+          <p className="mt-2 text-sm text-red-500">Catatan refund tidak bisa dibatalkan.</p>
+          <label className="mt-3 block text-sm text-fg/60">Alasan<input autoFocus value={reason} maxLength={200} placeholder="mis. Batal karena hujan" onChange={(e) => setReason(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void submitRefund(); }} className={inputClass} /></label>
+          <div className="mt-4 flex justify-end gap-2">
+            <button type="button" onClick={() => setRefunding(null)} className={ghostButton}>Batal</button>
+            <button type="button" onClick={() => void submitRefund()} disabled={refundBusy || !reason.trim()} className={primaryButton}>{refundBusy ? "Menyimpan…" : "Catat refund"}</button>
+          </div>
+        </Modal>
       )}
 
       {open && <ResultDialog item={open} onClose={() => setOpen(null)} />}
