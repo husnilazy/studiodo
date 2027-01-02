@@ -3,11 +3,12 @@ import { KIOSK_STYLES, KIOSK_STYLE_IDS } from "@/lib/kioskStyles";
 import { FONT_PAIRINGS } from "@/lib/fontPairings";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { MAX_NUMBERED, numberedCodes, readCodeFile } from "@/lib/codeImport";
-import { api, type EventForm, type EventFrameOption, type EventItem, type EventState, type EventStats } from "@/lib/api";
+import { api, type EventForm, type EventFrameOption, type EventItem, type EventShare, type EventState, type EventStats, type VoucherCategory } from "@/lib/api";
 import { fileToDataUrl } from "@/lib/imageDownscale";
 import { OUTPUT_PRESETS, orientCanvas, presetSize, type LocalTemplate, type OutputPreset } from "@/lib/templateStore";
 import TemplateEditor from "@/components/TemplateEditor";
 import EventGallery from "@/components/EventGallery";
+import EventReport from "@/components/EventReport";
 import { inputClass, panel } from "@/lib/adminUi";
 import { Icon } from "@/components/kiosk/Icons";
 import { pushToast } from "@/lib/toastStore";
@@ -32,7 +33,7 @@ const STATE_STYLE: Record<EventState, { label: string; chip: string }> = {
 
 const emptyForm = (): EventForm => ({
   name: "", description: "", enabled: true, startsAt: null, endsAt: null, freeEntry: true, voucherOnly: false, entryPrice: null, extraPrintPrice: null, extraPrintMax: 5, timerEnabled: true, sessionTimerMinutes: 5,
-  maxPhotos: 0, hasGif: false, hasVideo: true, sessionCap: null, kioskKeyIds: [], frameIds: [], revertToStandard: false, branding: {}, settings: { steps: { tutorial: false, orientation: false } }, imageUrl: undefined,
+  maxPhotos: 0, hasGif: false, hasVideo: true, revenueShare: null, sessionCap: null, kioskKeyIds: [], frameIds: [], revertToStandard: false, branding: {}, settings: { steps: { tutorial: false, orientation: false } }, imageUrl: undefined,
 });
 
 function StateChip({ state }: { state: EventState }) {
@@ -61,7 +62,7 @@ function EventDashboard({ event, boothNames, onBack, onEdit }: { event: EventIte
   const [stats, setStats] = useState<EventStats | null>(null);
   const [error, setError] = useState("");
   const [exporting, setExporting] = useState(false);
-  const [tab, setTab] = useState<"summary" | "gallery" | "vouchers">("summary");
+  const [tab, setTab] = useState<"summary" | "report" | "gallery" | "vouchers">("summary");
 
   const load = useCallback(() => {
     api.getEventStats(event.id).then((r) => { if (r) { setStats(r); setError(""); } }).catch((e) => setError(e instanceof Error ? e.message : "Gagal memuat dashboard event"));
@@ -120,11 +121,12 @@ function EventDashboard({ event, boothNames, onBack, onEdit }: { event: EventIte
       </div>
 
       <nav className="flex gap-1 rounded-full border border-fg/10 bg-fg/[0.05] p-1" aria-label="Tampilan event">
-        {([["summary", "Ringkasan"], ["gallery", "Galeri & cetak"], ["vouchers", "Voucher"]] as const).map(([id, label]) => (
+        {([["summary", "Ringkasan"], ["report", "Laporan"], ["gallery", "Galeri & cetak"], ["vouchers", "Voucher & kode cash"]] as const).map(([id, label]) => (
           <button key={id} type="button" onClick={() => setTab(id)} className={`flex-1 rounded-full px-4 py-2 text-sm font-semibold transition ${tab === id ? "bg-accent text-white shadow-md shadow-accent/25" : "text-fg/55 hover:text-fg"}`}>{label}</button>
         ))}
       </nav>
 
+      {tab === "report" && <EventReport event={e} />}
       {tab === "gallery" && <EventGallery eventId={event.id} />}
       {tab === "vouchers" && <EventVouchers event={e} />}
       {tab === "summary" && error && <p role="alert" className="text-sm text-red-400">{error}</p>}
@@ -136,7 +138,7 @@ function EventDashboard({ event, boothNames, onBack, onEdit }: { event: EventIte
             <Stat icon="camera" label="Sesi" value={String(t.sessions)} detail={target ? `${t.sessions} dari ${target} kuota` : `${t.completed} selesai berfoto`} />
             <Stat icon="image" label="Foto" value={String(t.photos)} detail={t.sessions ? `${(t.photos / Math.max(1, t.completed)).toFixed(1)} foto per sesi selesai` : undefined} />
             <Stat icon="users" label="Kontak tamu" value={String(t.contacts)} detail={t.consents ? `${t.consents} setuju dipublikasikan` : "WhatsApp / email terkumpul"} />
-            <Stat icon="wallet" label="Pendapatan" value={money(t.revenue)} detail={`${t.free} sesi gratis · ${t.paid} berbayar`} />
+            <Stat icon="wallet" label="Pendapatan" value={money(t.revenue)} detail={`${t.paid} berbayar · ${t.free} voucher/gratis · rincian di tab Laporan`} />
           </div>
 
           {target ? (
@@ -204,7 +206,8 @@ function EventDashboard({ event, boothNames, onBack, onEdit }: { event: EventIte
 // Entry vouchers of one event
 // ---------------------------------------------------------------------------------------------------------------------
 
-type EventVoucher = { id: string; code: string; usedCount: number; maxUses: number | null; active: boolean };
+type EventVoucher = { id: string; code: string; usedCount: number; maxUses: number | null; active: boolean; category: VoucherCategory | "cash"; cashAmount: string | null };
+const CATEGORY_NAME: Record<EventVoucher["category"], string> = { discount: "Pengunjung", staff: "Karyawan/gratis", cash_code: "Cash", cash: "Cash (invoice)" };
 
 function EventVouchers({ event }: { event: EventItem }) {
   const [items, setItems] = useState<EventVoucher[]>([]);
@@ -214,6 +217,8 @@ function EventVouchers({ event }: { event: EventItem }) {
   const numbered = numberedCodes(seq.prefix, Number(seq.from || NaN), Number(seq.to || NaN), seq.digits, seq.suffix);
   const [prefix, setPrefix] = useState("EVENT");
   const [maxUses, setMaxUses] = useState(1);
+  const [category, setCategory] = useState<"discount" | "staff">("discount");
+  const [cash, setCash] = useState({ code: "", amount: "", maxUses: "" });
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
 
@@ -241,7 +246,7 @@ function EventVouchers({ event }: { event: EventItem }) {
     let added = 0;
     const skipped: string[] = [];
     for (let at = 0; at < manual.length; at += 2000) { // the server takes 2000 at a time
-      const r = await api.addEventVouchers(event.id, { codes: manual.slice(at, at + 2000), maxUses });
+      const r = await api.addEventVouchers(event.id, { codes: manual.slice(at, at + 2000), maxUses, category });
       added += r?.added ?? 0;
       skipped.push(...(r?.skipped ?? []));
     }
@@ -249,13 +254,20 @@ function EventVouchers({ event }: { event: EventItem }) {
     return `${added} kode disimpan.${skipped.length ? ` ${skipped.length} dilewati karena sudah ada: ${skipped.slice(0, 10).join(", ")}${skipped.length > 10 ? "…" : ""}` : ""}`;
   });
   const addNumbered = () => run(async () => {
-    const r = await api.addEventVouchers(event.id, { codes: numbered, maxUses });
+    const r = await api.addEventVouchers(event.id, { codes: numbered, maxUses, category });
     const skipped = r?.skipped ?? [];
     return `${r?.added ?? 0} kode disimpan.${skipped.length ? ` ${skipped.length} dilewati karena sudah ada: ${skipped.slice(0, 10).join(", ")}${skipped.length > 10 ? "…" : ""}` : ""}`;
   });
-  const generate = () => run(async () => `${(await api.addEventVouchers(event.id, { count, prefix, maxUses }))?.added ?? 0} voucher gratis dibuat.`);
+  const generate = () => run(async () => `${(await api.addEventVouchers(event.id, { count, prefix, maxUses, category }))?.added ?? 0} voucher ${category === "staff" ? "karyawan" : "pengunjung"} dibuat.`);
+  const addCash = () => run(async () => {
+    const code = cash.code.trim().toUpperCase();
+    const r = await api.addEventVouchers(event.id, { codes: [code], category: "cash_code", maxUses: Number(cash.maxUses) || 0, cashAmount: Number(cash.amount) || 0 });
+    if (!r?.added) return `Kode ${code} sudah dipakai voucher lain. Pilih kode lain.`;
+    setCash({ code: "", amount: "", maxUses: "" });
+    return `Kode cash ${code} siap dipakai.`;
+  });
   const download = () => {
-    const url = URL.createObjectURL(new Blob([["kode,terpakai,maksimal", ...items.map((v) => `"${v.code.replace(/"/g, '""')}",${v.usedCount},${v.maxUses ?? ""}`)].join("\r\n")], { type: "text/csv;charset=utf-8" }));
+    const url = URL.createObjectURL(new Blob([["kode,jenis,terpakai,maksimal", ...items.map((v) => `"${v.code.replace(/"/g, '""')}",${CATEGORY_NAME[v.category]},${v.usedCount},${v.maxUses ?? ""}`)].join("\r\n")], { type: "text/csv;charset=utf-8" }));
     const a = document.createElement("a");
     a.href = url; a.download = `voucher-${event.name.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}.csv`; a.click();
     URL.revokeObjectURL(url);
@@ -265,9 +277,29 @@ function EventVouchers({ event }: { event: EventItem }) {
   return (
     <div className="space-y-4">
       {!event.voucherOnly && <p className="rounded-xl bg-amber-400/15 px-4 py-3 text-sm text-fg/70">Event ini belum memakai voucher sebagai cara masuk. Ubah lewat "Atur event" → Cara tamu masuk → Voucher event.</p>}
-      <label className="block text-sm text-fg/60">Berapa kali tiap kode bisa dipakai
-        <input className={`${field} max-w-[160px]`} type="number" min={1} value={maxUses} onChange={(e) => setMaxUses(Math.max(1, Number(e.target.value) || 1))} />
-      </label>
+      <div className={panel}>
+        <h3 className="font-semibold">Kode cash</h3>
+        <p className="mt-1 text-xs text-fg/50">Diketik petugas di kiosk setelah menerima uang tunai. Bisa dipakai berkali-kali dan setiap pemakaian dicatat sebagai pembayaran cash seharga sesi. Siapa pun yang tahu kodenya bisa memakainya, jadi jangan ditempel di booth; nonaktifkan dan buat baru kalau bocor.</p>
+        <div className="mt-2 grid gap-3 sm:grid-cols-3">
+          <label className="text-sm text-fg/60">Kode (mudah diketik)<input className={`${field} font-mono uppercase`} value={cash.code} maxLength={24} placeholder="mis. TUNAI27" onChange={(e) => setCash({ ...cash, code: e.target.value.toUpperCase().replace(/\s/g, "") })} /></label>
+          <label className="text-sm text-fg/60">Maks. pemakaian<input className={field} type="number" min={1} value={cash.maxUses} placeholder="Tanpa batas" onChange={(e) => setCash({ ...cash, maxUses: e.target.value })} /></label>
+          <label className="text-sm text-fg/60">Nominal (Rp, opsional)<input className={field} type="number" min={0} step={1000} value={cash.amount} placeholder="Ikut harga sesi" onChange={(e) => setCash({ ...cash, amount: e.target.value })} /></label>
+        </div>
+        <p className="mt-1 text-[11px] text-fg/40">Nominal hanya dipakai kalau sesinya tidak punya harga (event dengan cara masuk "Voucher event").</p>
+        <button type="button" onClick={() => void addCash()} disabled={busy || cash.code.trim().length < 4} className="mt-3 rounded-xl bg-accent px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">Buat kode cash</button>
+      </div>
+      <div className={`${panel} flex flex-wrap items-end gap-4`}>
+        <label className="block text-sm text-fg/60">Voucher yang dibuat di bawah untuk
+          <select className={field} value={category} onChange={(e) => setCategory(e.target.value as "discount" | "staff")}>
+            <option value="discount">Pengunjung</option>
+            <option value="staff">Karyawan / gratis</option>
+          </select>
+        </label>
+        <label className="block text-sm text-fg/60">Berapa kali tiap kode bisa dipakai
+          <input className={`${field} max-w-[160px]`} type="number" min={1} value={maxUses} onChange={(e) => setMaxUses(Math.max(1, Number(e.target.value) || 1))} />
+        </label>
+        <p className="max-w-sm text-xs text-fg/45">{category === "staff" ? "Dicatat terpisah di laporan, tidak dihitung pemasukan dan tidak masuk bagi hasil (kecuali diaktifkan di Atur event)." : "Tiket / voucher pengunjung. Gratis di kiosk, dicatat sebagai voucher pengunjung."}</p>
+      </div>
       <div className={panel}>
         <h3 className="font-semibold">Buat kode berurutan</h3>
         <p className="mt-1 text-xs text-fg/50">Sesuai tiket yang dicetak penyelenggara, mis. PB-001 sampai PB-100. Awalan dan akhiran bebas.</p>
@@ -297,7 +329,7 @@ function EventVouchers({ event }: { event: EventItem }) {
             <label className="text-sm text-fg/60">Jumlah<input className={field} type="number" min={1} max={2000} value={count} onChange={(e) => setCount(Math.max(1, Math.min(2000, Number(e.target.value) || 1)))} /></label>
             <label className="text-sm text-fg/60">Awalan<input className={`${field} uppercase`} value={prefix} maxLength={16} onChange={(e) => setPrefix(e.target.value)} /></label>
           </div>
-          <button type="button" onClick={() => void generate()} disabled={busy} className="mt-3 rounded-xl bg-accent px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">Buat voucher gratis</button>
+          <button type="button" onClick={() => void generate()} disabled={busy} className="mt-3 rounded-xl bg-accent px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">Buat voucher</button>
         </div>
       </div>
       {message && <p role="status" className="text-sm text-fg/70">{message}</p>}
@@ -310,16 +342,66 @@ function EventVouchers({ event }: { event: EventItem }) {
           <ul className="mt-3 grid max-h-96 gap-2 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
             {items.map((v) => (
               <li key={v.id} className="flex items-center justify-between gap-2 rounded-xl bg-fg/[0.05] px-3 py-2 text-sm">
-                <span className="truncate font-mono">{v.code}</span>
-                {v.usedCount > 0
-                  ? <span className="shrink-0 text-xs text-fg/50">dipakai {v.usedCount}/{v.maxUses ?? "∞"}</span>
-                  : <button type="button" disabled={busy} onClick={() => void run(async () => { await api.deleteEventVoucher(event.id, v.id); return `Kode ${v.code} dihapus.`; })} className="shrink-0 text-xs text-red-400">Hapus</button>}
+                <span className={`min-w-0 ${v.active ? "" : "opacity-45"}`}>
+                  <span className="block truncate font-mono">{v.code}</span>
+                  <span className="block text-[11px] text-fg/50">{CATEGORY_NAME[v.category]} · {v.usedCount}/{v.maxUses ?? "∞"}{v.active ? "" : " · nonaktif"}</span>
+                </span>
+                <span className="flex shrink-0 gap-2 text-xs">
+                  <button type="button" disabled={busy} onClick={() => void run(async () => { await api.updateVoucher(v.id, { active: !v.active }); return `Kode ${v.code} ${v.active ? "dinonaktifkan" : "diaktifkan"}.`; })} className="text-fg/60">{v.active ? "Matikan" : "Aktifkan"}</button>
+                  {v.usedCount === 0 && <button type="button" disabled={busy} onClick={() => void run(async () => { await api.deleteEventVoucher(event.id, v.id); return `Kode ${v.code} dihapus.`; })} className="text-red-400">Hapus</button>}
+                </span>
               </li>
             ))}
           </ul>
         )}
       </div>
     </div>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Profit sharing of one event
+// ---------------------------------------------------------------------------------------------------------------------
+
+function ShareSection({ share, onChange }: { share: EventShare | null; onChange: (s: EventShare | null) => void }) {
+  const set = (patch: Partial<EventShare>) => share && onChange({ ...share, ...patch });
+  const toggle = (key: "includeExtraPrint" | "includeStaff" | "includeFree", label: string) => share && (
+    <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="h-4 w-4 accent-[var(--accent,#7c6cff)]" checked={share[key]} onChange={(e) => set({ [key]: e.target.checked })} /> {label}</label>
+  );
+  return (
+    <section>
+      <h4 className="font-semibold">Bagi hasil dengan tempat / mitra</h4>
+      <label className="mt-2 flex items-center gap-2 text-sm">
+        <input type="checkbox" className="h-4 w-4 accent-[var(--accent,#7c6cff)]" checked={Boolean(share)} onChange={(e) => onChange(e.target.checked ? { partnerName: "", mode: "fixed", value: 10000, includeExtraPrint: false, includeStaff: false, includeFree: false } : null)} />
+        Event ini bagi hasil
+      </label>
+      {!share && <p className="mt-1 text-xs text-fg/45">Kalau tidak dicentang, laporan event memakai perjanjian booth di Finance → Bagi Hasil (bila ada).</p>}
+      {share && (
+        <div className="mt-3 space-y-3">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <label className="text-sm text-fg/60">Nama mitra<input className={inputClass} value={share.partnerName} maxLength={80} placeholder="mis. Damar Valley" onChange={(e) => set({ partnerName: e.target.value })} /></label>
+            <label className="text-sm text-fg/60">Cara hitung
+              <select className={inputClass} value={share.mode} onChange={(e) => set({ mode: e.target.value as EventShare["mode"], value: e.target.value === "percent" ? 30 : 10000 })}>
+                <option value="fixed">Nominal tetap per sesi</option>
+                <option value="percent">Persentase</option>
+              </select>
+            </label>
+            <label className="text-sm text-fg/60">{share.mode === "fixed" ? "Bagian mitra per sesi (Rp)" : "Bagian mitra (%)"}
+              <input className={inputClass} type="number" min={0} max={share.mode === "percent" ? 100 : undefined} step={share.mode === "fixed" ? 1000 : 0.5} value={share.value || ""} onChange={(e) => set({ value: Math.max(0, Number(e.target.value) || 0) })} />
+            </label>
+          </div>
+          {share.mode === "percent" ? toggle("includeExtraPrint", "Cetak tambahan ikut dibagi") : (
+            <div className="space-y-1.5">
+              {toggle("includeStaff", "Sesi voucher karyawan/gratis tetap dihitung untuk mitra")}
+              {toggle("includeFree", "Sesi voucher pengunjung / event gratis (tanpa uang di kiosk) dihitung untuk mitra")}
+              <p className="text-xs text-fg/45">Nominal tetap dihitung untuk tiap sesi yang dibayar (QRIS atau cash). Cetak tambahan tidak menambah bagian mitra.</p>
+            </div>
+          )}
+          {!share.partnerName.trim() && <p className="text-xs text-amber-500">Isi nama mitra, kalau kosong bagi hasil tidak disimpan.</p>}
+          <p className="text-xs text-fg/45">Jangan dibayar dua kali kalau booth yang sama juga punya perjanjian di Finance → Bagi Hasil.</p>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -545,7 +627,7 @@ function LookAndModeSection({ settings, onChange }: { settings: Record<string, u
 // Create / edit
 // ---------------------------------------------------------------------------------------------------------------------
 
-function EventEditor({ event, booths, onClose, onSaved }: { event: EventItem | null; booths: { id: string; label: string | null; boothMode: string }[]; onClose: () => void; onSaved: (saved: EventItem) => void }) {
+function EventEditor({ event, booths, onClose, onSaved, onFramesChanged }: { onFramesChanged: () => void; event: EventItem | null; booths: { id: string; label: string | null; boothMode: string }[]; onClose: () => void; onSaved: (saved: EventItem) => void }) {
   const [form, setForm] = useState<EventForm>(() => (event ? { ...event } : emptyForm()));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -562,7 +644,8 @@ function EventEditor({ event, booths, onClose, onSaved }: { event: EventItem | n
   useEffect(() => { loadLibrary(); }, [loadLibrary]);
   const frameById = useMemo(() => new Map(library.map((f) => [f.id, f])), [library]);
   const chosen = form.frameIds.map((id) => frameById.get(id)).filter((f): f is EventFrameOption => Boolean(f));
-  const pickable = library.filter((f) => !f.eventOnly && !form.frameIds.includes(f.id));
+  // Frames uploaded for an event but no longer on it stay pickable; hiding them made an upload look lost for good.
+  const pickable = library.filter((f) => !form.frameIds.includes(f.id));
   const toggleFrame = (id: string) => set("frameIds", form.frameIds.includes(id) ? form.frameIds.filter((x) => x !== id) : [...form.frameIds, id]);
 
   const startUpload = async (file: File | undefined) => {
@@ -607,8 +690,10 @@ function EventEditor({ event, booths, onClose, onSaved }: { event: EventItem | n
     try {
       if (workingMeta.isNew) {
         await api.createFrame(working);
-        setUploaded((u) => [...u, working.id]);
-        set("frameIds", [...form.frameIds, working.id]);
+        // An existing event takes the frame right away. A new one has nowhere to put it until it is saved.
+        if (event) { await api.addEventFrame(event.id, working.id); onFramesChanged(); }
+        else setUploaded((u) => [...u, working.id]);
+        setForm((f) => ({ ...f, frameIds: [...f.frameIds, working.id] }));
       } else {
         // A changed picture ("Hapus green screen dari template") has to be sent too: without it the edit was silently dropped.
         const picture = working.frameDataUrl.startsWith("data:") ? { frameImageUrl: working.frameDataUrl } : {};
@@ -616,7 +701,7 @@ function EventEditor({ event, booths, onClose, onSaved }: { event: EventItem | n
       }
       setWorking(null);
       loadLibrary();
-      pushToast({ type: "success", title: workingMeta.isNew ? "Frame ditambahkan ke event" : "Frame diperbarui", sub: workingMeta.isNew ? "Frame ikut tersimpan saat kamu menyimpan event." : "Kiosk memakainya di sesi berikutnya." });
+      pushToast({ type: "success", title: workingMeta.isNew ? "Frame ditambahkan ke event" : "Frame diperbarui", sub: workingMeta.isNew && !event ? "Frame ikut tersimpan saat kamu menyimpan event." : "Kiosk memakainya di sesi berikutnya." });
     } catch (e) { pushToast({ type: "error", title: "Frame gagal disimpan", sub: e instanceof Error ? e.message : undefined }); } finally { setSavingFrame(false); }
   };
   /** Closing without saving throws away frames uploaded in this session that no saved event points to. */
@@ -726,7 +811,7 @@ function EventEditor({ event, booths, onClose, onSaved }: { event: EventItem | n
                   {pickable.map((f) => (
                     <button key={f.id} type="button" onClick={() => toggleFrame(f.id)} className="overflow-hidden rounded-xl border border-fg/10 text-left transition hover:border-accent">
                       <div className="flex aspect-[3/4] items-center justify-center bg-fg/[0.04]">{f.imageUrl ? <img src={f.imageUrl} alt="" loading="lazy" className="h-full w-full object-contain" /> : null}</div>
-                      <p className="truncate px-1.5 py-1 text-[10px] text-fg/60">{f.name}</p>
+                      <p className="truncate px-1.5 py-1 text-[10px] text-fg/60">{f.name}{f.eventOnly ? " · frame event" : ""}</p>
                     </button>
                   ))}
                 </div>
@@ -783,6 +868,8 @@ function EventEditor({ event, booths, onClose, onSaved }: { event: EventItem | n
               </label>
             </div>
           </section>
+
+          <ShareSection share={form.revenueShare ?? null} onChange={(s) => set("revenueShare", s)} />
 
           <section>
             <h4 className="font-semibold">Foto event (opsional)</h4>
@@ -933,6 +1020,7 @@ export default function EventManager() {
           event={editing === "new" ? null : editing}
           booths={data.booths}
           onClose={() => setEditing(null)}
+          onFramesChanged={load}
           onSaved={(saved) => { setEditing(null); load(); if (editing !== "new") setOpenId(saved.id); }}
         />
       )}

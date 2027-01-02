@@ -3,7 +3,7 @@ import { buildPrintJobs } from "@/lib/printLayout";
 import { composePrintSheet } from "@/lib/printSheet";
 import { beginPrintRun, closePrintRun, failPrintRun, markJobSent, printRunState } from "@/lib/printGuard";
 import { useLocation } from "wouter";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion } from "framer-motion";
 import QRCode from "qrcode";
 import { api } from "@/lib/api";
 import { useKioskSession } from "@/lib/sessionStore";
@@ -28,6 +28,7 @@ import Spinner from "@/components/Spinner";
 import StepProgress from "@/components/kiosk/StepProgress";
 import { useWideLandscape } from "@/lib/useWideLandscape";
 import FreeResultLayout from "@/components/kiosk/FreeResultLayout";
+import PrintStatus, { type PrintStage } from "@/components/kiosk/PrintStatus";
 import { IS_DESIGNER_PREVIEW } from "@/lib/previewMode";
 
 // Small stroke icons used across the redesigned result screen — kept local
@@ -64,6 +65,9 @@ const IconPlus = ({ className }: IconProps) => (
 const IconMinus = ({ className }: IconProps) => (
   <svg className={className ?? iconBase} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" d="M5 12h14" /></svg>
 );
+
+// Auto print starts after the QR code has faded in: composing the 4R sheet blocks the screen for a moment.
+const AUTO_PRINT_DELAY_MS = 800;
 
 // The URL's extension decides GIF vs video. Local fallbacks are blob: URLs, so SesiFoto tags those with a
 // "#clip.gif" / "#clip.video" fragment — strip query/fragment before looking at the extension.
@@ -133,8 +137,8 @@ export default function Hasil() {
   const [savingCustomer, setSavingCustomer] = useState(false);
   const [printing, setPrinting] = useState(false);
   const [printStatus, setPrintStatus] = useState<"idle" | "ok" | "error">("idle");
-  // What the full-screen print overlay shows: preparing the 4R file is the slow, UI-blocking part, so say so.
-  const [printStage, setPrintStage] = useState<"idle" | "preparing" | "sending" | "printing" | "done" | "error">("idle");
+  // What the small print indicator shows.
+  const [printStage, setPrintStage] = useState<PrintStage>("idle");
   const [printError, setPrintError] = useState<string | null>(null);
   const autoPrintTriggeredRef = useRef(false);
   // What the last press printed, so "Coba lagi" repeats that one and nothing else.
@@ -463,7 +467,7 @@ export default function Hasil() {
     setPrintStage("preparing");
     try {
       if (window.studiodo?.printImage) {
-        // Let the overlay paint before the heavy canvas render starts, otherwise it freezes on the old screen.
+        // Let the indicator paint before the heavy canvas render starts, otherwise it freezes on the old screen.
         await new Promise<void>((resolve) => window.setTimeout(resolve, 60));
         const renderJob = (frame: LocalTemplate | null) => renderPrintStrip(photoUrls, frame, photoStickers, stickerAssets, templatePhotoMap, colorCorrection, config.accentColor, config.stripLayout, config.stripTemplate, filter, outputMirrored, photoEdits);
         const printJob = await renderJob(template ?? null).catch((error) => {
@@ -491,7 +495,7 @@ export default function Hasil() {
         if (result.ok) {
           accepted = true;
           closePrintRun(printKey);
-          // The printer has the job; keep the animation up until the physical print leaves the Windows queue.
+          // The printer has the job; keep the indicator up until the physical print leaves the Windows queue.
           let finished: { ok: boolean; error?: string } = { ok: true };
           if (window.studiodo.waitPrintDone) {
             setPrintStage("printing");
@@ -531,6 +535,12 @@ export default function Hasil() {
   const mainPrint = printRunState(mainPrintKey);
   const printLabel = mainPrint === "sending" || printing ? "Mencetak…" : mainPrint === "sent" ? "Sudah dicetak" : mainPrint === "blocked" ? "Panggil petugas" : "Cetak foto";
   const printLocked = printing || !stripDataUrl || mainPrint !== "ready";
+  // Until the printer has the job, leaving would drop it (or lose its failure message), so "new session" waits those few
+  // seconds. Once the paper is coming out the guest is free to go.
+  const autoPrintPending = config.autoPrintEnabled && Boolean(window.studiodo?.printImage) && Boolean(stripDataUrl) && mainPrint === "ready" && !lastPrintRef.current;
+  const handingOver = autoPrintPending || printStage === "preparing" || printStage === "sending";
+  // One print at a time: a second purchase would take over this one's progress and error message.
+  const printBusy = autoPrintPending || printing || printStage === "error";
   const retryPrint = () => {
     const last = lastPrintRef.current;
     void printNow(last?.copies === undefined ? undefined : { key: last.key, copies: last.copies });
@@ -538,7 +548,7 @@ export default function Hasil() {
   const failedRun = lastPrintRef.current ? printRunState(lastPrintRef.current.key) : "ready";
 
   const buyAdditionalPrint = async () => {
-    if (!sessionId || !additionalPrintConfig || additionalPayment !== "idle") return;
+    if (!sessionId || !additionalPrintConfig || additionalPayment !== "idle" || printBusy) return;
     setAdditionalMode("qris");
     setAdditionalPayment("starting");
     setAdditionalError(null);
@@ -578,7 +588,7 @@ export default function Hasil() {
   // reuses the exact same print-and-mark-done tail buyAdditionalPrint's
   // QRIS poll uses once payment is confirmed.
   const redeemAdditionalPrintVoucher = async () => {
-    if (!sessionId || !additionalVoucherCode.trim() || additionalPayment !== "idle") return;
+    if (!sessionId || !additionalVoucherCode.trim() || additionalPayment !== "idle" || printBusy) return;
     setAdditionalPayment("starting");
     setAdditionalError(null);
     try {
@@ -597,8 +607,11 @@ export default function Hasil() {
   useEffect(() => {
     if (!config.autoPrintEnabled || !stripDataUrl || autoPrintTriggeredRef.current) return;
     if (!window.studiodo?.printImage) return; // hanya jalan di aplikasi desktop
-    autoPrintTriggeredRef.current = true;
-    printNow();
+    const timer = window.setTimeout(() => {
+      autoPrintTriggeredRef.current = true;
+      void printNow();
+    }, AUTO_PRINT_DELAY_MS);
+    return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [config.autoPrintEnabled, stripDataUrl]);
 
@@ -749,7 +762,18 @@ export default function Hasil() {
     </>
   );
 
-  // Full-screen layers: contact form / extra prints, printing progress, on-screen keyboard.
+  const printStatusAt = (className: string) => (
+    <PrintStatus
+      stage={printStage}
+      className={className}
+      error={printError}
+      hint={failedRun === "ready" ? null : failedRun === "sent" ? "Cetakan sudah dikirim ke printer dan akan keluar setelah printer beres. Panggil petugas." : "Panggil petugas untuk memeriksa printer."}
+      onClose={() => setPrintStage("idle")}
+      onRetry={failedRun === "ready" ? retryPrint : undefined}
+    />
+  );
+
+  // Layers above the screen: contact form / extra prints, on-screen keyboard.
   const layers = (
     <>
       {panel && (
@@ -807,7 +831,7 @@ export default function Hasil() {
 
               {additionalMode === "choose" && (
                 <div className="mt-4 flex gap-2">
-                  <button type="button" onClick={buyAdditionalPrint} className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-accent px-4 py-3 text-sm font-semibold">
+                  <button type="button" onClick={buyAdditionalPrint} disabled={printBusy} className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-accent px-4 py-3 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40">
                     <IconPrinter className="h-4 w-4" /> Bayar QRIS
                   </button>
                   <button type="button" onClick={() => setAdditionalMode("voucher")} className="flex-1 rounded-xl border border-fg/15 px-4 py-3 text-sm font-semibold text-fg/80 hover:border-accent hover:text-fg">
@@ -826,11 +850,13 @@ export default function Hasil() {
                       placeholder="KODE VOUCHER"
                       className="min-w-0 flex-1 rounded-xl border border-fg/15 bg-fg/[0.06] px-4 py-3 text-sm font-semibold tracking-[0.12em] outline-none focus:border-accent"
                     />
-                    <button type="button" onClick={redeemAdditionalPrintVoucher} disabled={!additionalVoucherCode.trim()} className="rounded-xl bg-accent px-4 py-3 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40">Terapkan</button>
+                    <button type="button" onClick={redeemAdditionalPrintVoucher} disabled={!additionalVoucherCode.trim() || printBusy} className="rounded-xl bg-accent px-4 py-3 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40">Terapkan</button>
                   </div>
                   <button type="button" onClick={() => setAdditionalMode("choose")} className="mt-2 text-xs text-fg/40 hover:text-fg/70">← Pakai QRIS saja</button>
                 </div>
               )}
+
+              {printBusy && additionalPayment === "idle" && <p className="mt-3 text-xs text-fg/55">{printStage === "error" ? "Selesaikan dulu cetakan yang gagal." : "Bisa dipakai setelah cetakan yang sekarang selesai."}</p>}
 
               {(additionalPayment === "starting" || additionalPayment === "waiting" || additionalPayment === "printing") && (
                 <div className="mt-4 flex items-center justify-center gap-2 rounded-xl bg-accent/80 px-4 py-3 text-sm font-semibold">
@@ -851,48 +877,6 @@ export default function Hasil() {
           </div>
         </div>
       )}
-      <AnimatePresence>
-        {printStage !== "idle" && (
-          <motion.div key="print-overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 z-[60] flex items-center justify-center bg-canvas/80 p-6 backdrop-blur-md" role="status" aria-live="polite">
-            <motion.div initial={{ scale: 0.94, y: 12 }} animate={{ scale: 1, y: 0 }} className="glass-panel flex w-full max-w-md flex-col items-center gap-5 rounded-[2rem] p-8 text-center">
-              {printStage === "done" ? (
-                <span className="flex h-20 w-20 items-center justify-center rounded-full bg-emerald-400/15 text-emerald-500 ring-4 ring-emerald-400/30"><IconCheck className="h-10 w-10" /></span>
-              ) : printStage === "error" ? (
-                <span className="flex h-20 w-20 items-center justify-center rounded-full bg-red-400/15 text-3xl font-bold text-red-500 ring-4 ring-red-400/30">!</span>
-              ) : (
-                <div className="relative flex h-20 w-20 items-center justify-center">
-                  <span className="absolute inset-0 animate-ping rounded-full bg-accent/20" />
-                  <span className="relative flex h-20 w-20 items-center justify-center rounded-full bg-accent/12 text-accent"><IconPrinter className="h-9 w-9" /></span>
-                </div>
-              )}
-              <div>
-                <p className="font-display text-2xl font-semibold">
-                  {printStage === "preparing" ? "Menyiapkan cetakan…" : printStage === "sending" ? "Mengirim ke printer…" : printStage === "printing" ? "Sedang mencetak…" : printStage === "done" ? "Cetak selesai!" : "Print gagal"}
-                </p>
-                <p className="mt-1.5 text-sm text-fg/55">
-                  {printStage === "preparing" ? "Foto sedang disusun ke kertas 4R. Layar bisa terasa berat sebentar." : printStage === "sending" ? "Hampir selesai, jangan matikan printer." : printStage === "printing" ? "Kertas sedang keluar dari printer, mohon tunggu sampai selesai." : printStage === "done" ? "Ambil hasil cetakmu di printer ya." : (printError ?? "Terjadi kesalahan saat mencetak.")}
-                </p>
-                {printStage === "error" && failedRun !== "ready" && (
-                  <p className="mt-2 text-sm font-semibold">{failedRun === "sent" ? "Cetakan sudah dikirim ke printer dan akan keluar setelah printer beres. Panggil petugas." : "Panggil petugas untuk memeriksa printer."}</p>
-                )}
-              </div>
-              {(printStage === "preparing" || printStage === "sending") && (
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-fg/10"><div className={`h-full rounded-full bg-accent transition-all duration-700 ${printStage === "preparing" ? "w-1/2" : "w-5/6"}`} /></div>
-              )}
-              {printStage === "printing" && (
-                <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-fg/10"><div className="absolute inset-y-0 w-2/5 animate-[print-slide_1.3s_ease-in-out_infinite] rounded-full bg-accent" /></div>
-              )}
-              {printStage === "error" && (
-                <div className="flex w-full gap-2">
-                  <button type="button" onClick={() => setPrintStage("idle")} className="flex-1 rounded-xl border border-fg/15 px-4 py-3 text-sm font-semibold">Tutup</button>
-                  {failedRun === "ready" && <button type="button" onClick={retryPrint} className="flex-1 rounded-xl bg-accent px-4 py-3 text-sm font-semibold text-on-accent">Coba lagi</button>}
-                </div>
-              )}
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
       {keyboardField && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/10 p-3 pb-4 sm:p-5 sm:pb-6" onMouseDown={(event) => { if (event.target === event.currentTarget) setKeyboardField(null); }}>
           <div ref={keyboardRef} className="w-full max-w-4xl">
@@ -920,7 +904,11 @@ export default function Hasil() {
               <>
                 {previewCount > 1 && <div className="mb-2 flex shrink-0 justify-center">{previewTabs}</div>}
                 {/* A size container, so the pictures can be limited to the height of this block (see mediaMaxH). */}
-                <div className="relative flex min-h-0 flex-1 items-center justify-center" style={{ containerType: "size" }}>{previewStage}</div>
+                <div className="relative flex min-h-0 flex-1 items-center justify-center" style={{ containerType: "size" }}>
+                  {previewStage}
+                  {/* Inside the photo block, so it cannot land on the code or a button wherever the tenant put them. */}
+                  {printStatusAt("absolute inset-x-0 bottom-0 z-10 justify-center")}
+                </div>
               </>
             )}
             qrRef={qrCanvasRef}
@@ -929,7 +917,7 @@ export default function Hasil() {
             qrBusy={stripRendering}
             secondsLeft={autoResetSeconds}
             actions={{
-              finish: { text: "Mulai Sesi Baru", onClick: finish },
+              finish: { text: "Mulai Sesi Baru", onClick: finish, disabled: handingOver },
               print: config.autoPrintEnabled ? null : { text: printLabel, onClick: () => void printNow(), disabled: printLocked },
               send: { text: customerSaved ? "Tersimpan" : "Kirim hasil", onClick: () => setPanel("customer") },
               extra: additionalPrintConfig?.enabled ? { text: "Tambah cetak", onClick: () => setPanel("extra") } : null,
@@ -946,7 +934,7 @@ export default function Hasil() {
     <div className="kinetic-page relative h-full">
     {consentPopup}
     <StepProgress current="result" />
-    <div className={`flex h-full flex-col px-5 sm:px-10 ${wide ? "overflow-hidden pb-4 pt-[clamp(68px,11vh,112px)]" : "overflow-y-auto pb-8 pt-[4.75rem]"}`}>
+    <div className={`flex h-full flex-col px-5 sm:px-10 ${wide ? "overflow-hidden pb-4 pt-[clamp(68px,11vh,112px)]" : `overflow-y-auto pt-[4.75rem] ${printStage === "idle" ? "pb-8" : "pb-24"}`}`}>
       {/* The "new session" button lives at the TOP, next to the title — at the bottom of a scrolling page customers never found it. */}
       <header className="mx-auto flex w-full max-w-[1500px] shrink-0 flex-wrap items-center justify-between gap-4 pb-4">
         <Positionable id="heading" type="text" label="Judul">
@@ -957,7 +945,7 @@ export default function Hasil() {
         </Positionable>
         <div className="flex items-center gap-4">
           <span className="hidden text-right text-xs leading-snug text-fg/45 sm:block">Kembali ke awal otomatis<br />dalam {autoResetSeconds} detik</span>
-          <button type="button" onClick={finish} className="k-btn k-btn-accent !min-h-0 !gap-2 !px-[22px] !py-[12px] !text-[17px] shrink-0 whitespace-nowrap">
+          <button type="button" onClick={finish} disabled={handingOver} className="k-btn k-btn-accent !min-h-0 !gap-2 !px-[22px] !py-[12px] !text-[17px] shrink-0 whitespace-nowrap">
             <IconRefresh className="h-[18px] w-[18px]" /> Mulai Sesi Baru
           </button>
         </div>
@@ -1047,6 +1035,8 @@ export default function Hasil() {
           </div>
         </aside>
       </main>
+      {/* Wide screens: bottom left, under the photo, away from the code and the buttons. Tall screens: the page gets room to scroll past it. */}
+      {printStatusAt(`fixed bottom-2 z-[45] ${wide ? "left-3 right-1/2" : "inset-x-3 justify-center"}`)}
       {layers}
     </div>
     </div>

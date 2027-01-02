@@ -8,9 +8,10 @@ import { api } from "@/lib/api";
 import { playPaymentChime } from "@/lib/notifySound";
 import { useKioskSession } from "@/lib/sessionStore";
 import { usePaidGuard } from "@/lib/usePaidGuard";
+import { printCashReceipt } from "@/lib/cashReceipt";
 import { useBoothConfig } from "@/lib/boothConfigStore";
 import { getNextRoute, getPreviousRoute } from "@/lib/kioskFlow";
-import { sendSessionOp, addPendingSession, createOfflineSessionId, isBrowserOnline } from "@/lib/offlineStore";
+import { sendSessionOp, addPendingSession, createOfflineSessionId, ensureServerSession, isBrowserOnline } from "@/lib/offlineStore";
 import { ApiError } from "@/lib/api";
 import { ScreenLayoutBoundary } from "@/lib/screenBuilder/ScreenLayoutBoundary";
 import { usePositionableContext } from "@/lib/screenBuilder/PositionableContext";
@@ -215,7 +216,8 @@ export default function Pembayaran() {
     };
 
     try {
-      const result = await api.startQris(sessionId);
+      const serverId = await ensureServerSession(sessionId);
+      const result = await api.startQris(serverId);
       if (!result) throw new Error("Gagal memulai QRIS");
       setQrisString(result.qrString);
       // Checkout returns a LINK (phone-camera scan); direct (SNAP) returns a real QRIS code any e-wallet scanner reads.
@@ -247,7 +249,7 @@ export default function Pembayaran() {
 
       pollRef.current = setInterval(async () => {
         try {
-          const status = (await api.getPaymentStatus(sessionId))?.status;
+          const status = (await api.getPaymentStatus(serverId))?.status;
           pollFailureCountRef.current = 0;
           if (status === "success") {
             playPaymentChime();
@@ -352,7 +354,8 @@ export default function Pembayaran() {
     setShowKeyboard(false);
     setRedeemingVoucher(true);
     try {
-      const result = await api.redeemVoucher(sessionId, code);
+      const serverId = await ensureServerSession(sessionId);
+      const result = await api.redeemVoucher(serverId, code);
       if (!result) throw new Error("Voucher tidak valid");
       // A custom-frame voucher brings the customer's own frame: lock it in now; the "Pilih Frame" step is skipped.
       if (result.frame) {
@@ -366,6 +369,11 @@ export default function Pembayaran() {
         });
       }
       const isCash = Boolean(result.cash);
+      // Optional slip (Admin → Printer, off by default). Never waited for and never blocks the photo session.
+      if (isCash) {
+        void printCashReceipt({ brand: boothConfig.brandName, sessionCode: serverId.replaceAll("-", "").slice(0, 8).toUpperCase(), amount: result.amount, code: code.toUpperCase() })
+          .catch((error) => console.warn("[struk cash] gagal dicetak", error));
+      }
       setPayableAmount(result.amount);
       setCashRedeemed(isCash);
       // A cash voucher marks the session as already paid server-side (admin

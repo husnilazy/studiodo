@@ -273,6 +273,45 @@ const noteFailure = (key: string) => {
 };
 const noteSuccess = (key: string) => { retryState.delete(key); };
 
+/** Creates a queued session on the server. Callers that arrive while it is being created share the same request. */
+const creating = new Map<string, Promise<string>>();
+function createQueuedSession(meta: PendingSessionMeta, offline: boolean): Promise<string> {
+  let run = creating.get(meta.offlineId);
+  if (!run) {
+    run = (async () => {
+      const real = await api.createSession({ packageId: meta.packageId, orientation: meta.orientation, selectedExtras: meta.selectedExtras, printQty: meta.printQty, offline, clientId: meta.offlineId.replace(/^offline-/, ""), startedAt: meta.createdAt, eventId: meta.eventId });
+      if (!real?.id) throw new Error("Sesi belum bisa dibuat di server. Coba lagi.");
+      // Write the server id down FIRST: if the app dies right after this, the retry must not create a second session.
+      meta.realId = real.id;
+      await putRecord(STORE_SESSIONS, meta);
+      // The running session keeps its local id: swapping it mid-session restarted the camera under the customer's nose.
+      syncedIds.set(meta.offlineId, real.id);
+      await remapSessionId(meta.offlineId, real.id);
+      await refreshPendingCounts();
+      return real.id as string;
+    })().finally(() => creating.delete(meta.offlineId));
+    creating.set(meta.offlineId, run);
+  }
+  return run;
+}
+
+/**
+ * The server id of the running session, creating it now if it only exists on this computer. Anything that takes money
+ * (QRIS, voucher) must use this: the server does not know "offline-" ids. Throws when the server cannot be reached.
+ */
+export async function ensureServerSession(id: string): Promise<string> {
+  const known = serverSessionId(id);
+  if (known) return known;
+  const meta = (await getAllRecords<PendingSessionMeta>(STORE_SESSIONS)).find((m) => m.offlineId === id);
+  if (!meta) throw new Error("Sesi ini tidak ditemukan. Kembali ke awal lalu mulai lagi.");
+  if (meta.realId) {
+    syncedIds.set(id, meta.realId);
+    return meta.realId;
+  }
+  // The guest is about to pay online, so this is an ordinary session, not an offline one to reconcile by hand.
+  return createQueuedSession(meta, false);
+}
+
 export async function syncOfflineData() {
   if (_syncing) { _syncAgain = true; return; }
   const { pendingSessionCount, pendingPhotoCount, pendingStripCount, pendingOpCount } = useOfflineStore.getState();
@@ -292,14 +331,7 @@ export async function syncOfflineData() {
       if (meta.realId) continue; // already created on the server; only waiting for its cleanup pass below
       if (!dueForRetry(`s:${meta.offlineId}`)) continue;
       try {
-        const real = await api.createSession({ packageId: meta.packageId, orientation: meta.orientation, selectedExtras: meta.selectedExtras, printQty: meta.printQty, offline: true, clientId: meta.offlineId.replace(/^offline-/, ""), startedAt: meta.createdAt, eventId: meta.eventId });
-        if (!real?.id) continue;
-        // Write the server id down FIRST: if the app dies right after this, the retry must not create a second session.
-        meta.realId = real.id;
-        await putRecord(STORE_SESSIONS, meta);
-        // The running session keeps its local id: swapping it mid-session restarted the camera under the customer's nose.
-        syncedIds.set(meta.offlineId, real.id);
-        await remapSessionId(meta.offlineId, real.id);
+        await createQueuedSession(meta, true);
       } catch (err) {
         noteFailure(`s:${meta.offlineId}`);
         console.warn("[offline-sync] Gagal membuat sesi server untuk", meta.offlineId, err);

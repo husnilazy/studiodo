@@ -16,7 +16,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const num = (v: unknown) => Number(v ?? 0);
 
-interface Parsed { partnerName: string; kioskKeyId: string | null; boothScopeAll: boolean; sharePercent: string; costPercent: string; basis: "gross" | "net"; startsOn: string | null; endsOn: string | null; note: string | null; active: boolean }
+interface Parsed { partnerName: string; kioskKeyId: string | null; boothScopeAll: boolean; sharePercent: string; fixedAmount: number | null; costPercent: string; basis: "gross" | "net"; startsOn: string | null; endsOn: string | null; note: string | null; active: boolean }
 
 function parseBody(body: any, partial: boolean): { ok: true; value: Partial<Parsed> } | { ok: false; error: string } {
   const out: Partial<Parsed> = {};
@@ -29,6 +29,11 @@ function parseBody(body: any, partial: boolean): { ok: true; value: Partial<Pars
     const percent = Number(body.sharePercent);
     if (!Number.isFinite(percent) || percent < 0 || percent > 100) return { ok: false, error: "Persentase mitra harus 0–100" };
     out.sharePercent = percent.toFixed(2);
+  }
+  if (body.fixedAmount !== undefined) {
+    const fixed = Number(body.fixedAmount || 0);
+    if (!Number.isFinite(fixed) || fixed < 0 || fixed > 10_000_000) return { ok: false, error: "Nominal per sesi tidak valid" };
+    out.fixedAmount = fixed > 0 ? Math.round(fixed) : null;
   }
   if (body.costPercent !== undefined) {
     const cost = Number(body.costPercent);
@@ -58,12 +63,12 @@ function parseBody(body: any, partial: boolean): { ok: true; value: Partial<Pars
 
 const present = (row: typeof revenueShares.$inferSelect) => ({
   id: row.id, partnerName: row.partnerName, boothId: row.boothScopeAll ? null : row.kioskKeyId, allBooths: row.boothScopeAll,
-  boothMissing: !row.boothScopeAll && !row.kioskKeyId, sharePercent: num(row.sharePercent), costPercent: num(row.costPercent),
+  boothMissing: !row.boothScopeAll && !row.kioskKeyId, sharePercent: num(row.sharePercent), fixedAmount: row.fixedAmount, costPercent: num(row.costPercent),
   basis: row.basis as "gross" | "net", startsOn: row.startsOn, endsOn: row.endsOn, note: row.note, active: row.active, createdAt: row.createdAt,
 });
 
 const toAgreement = (row: typeof revenueShares.$inferSelect): ShareAgreement => ({
-  kioskKeyId: row.kioskKeyId, allBooths: row.boothScopeAll, sharePercent: num(row.sharePercent), costPercent: num(row.costPercent),
+  kioskKeyId: row.kioskKeyId, allBooths: row.boothScopeAll, sharePercent: num(row.sharePercent), fixedAmount: row.fixedAmount, costPercent: num(row.costPercent),
   basis: row.basis === "net" ? "net" : "gross", startsOn: row.startsOn, endsOn: row.endsOn,
 });
 

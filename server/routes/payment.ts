@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 import { db } from "../db/client.js";
 import { tenantSettings, tenants, sessions, templates, vouchers, voucherRedemptions, paymentRecords, walletLedger, events } from "../db/schema.js";
 import { resolveFrameUrl } from "../lib/frameUrl.js";
-import { and, eq, ne, sql } from "drizzle-orm";
+import { and, eq, ne, sql, notInArray } from "drizzle-orm";
 import { requireKioskAuth } from "../middleware/kioskAuth.js";
 import { requireActiveSubscription } from "../middleware/requireActiveSubscription.js";
 import { loadGateway } from "../lib/gateways.js";
@@ -16,7 +16,7 @@ import { makeRateLimiter } from "../lib/clientIp.js";
 import { dokuDetails, gatewayRecordRef, recordPayment, xenditDetails, type GatewayProof } from "../lib/moneyBook.js";
 import { eventPrintConfig } from "../lib/events.js";
 import { boothsOfVouchers } from "../lib/voucherBooths.js";
-import { boothRefusesVoucher, cashShortfall, discountFor, sessionRefusesVoucher, voucherUnusable } from "../lib/voucherRules.js";
+import { boothRefusesVoucher, cashShortfall, discountFor, isCashVoucher, sessionRefusesVoucher, voucherUnusable } from "../lib/voucherRules.js";
 
 export const paymentRouter = Router();
 
@@ -175,6 +175,14 @@ async function claimVoucherUse(dbx: Pick<typeof db, "update">, voucher: Redeemab
 const VOUCHER_TAKEN = { error: "Kuota voucher sudah habis" };
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/** A reusable cash code is money changing hands at every use, so every use is a row in the money book. */
+async function recordCashCode(tx: Tx, entry: { tenantId: string; voucher: RedeemableVoucher; sessionId: string; redemptionId: string; source: "session" | "additional_print"; amount: number; kioskKeyId?: string }) {
+  await recordPayment(tx, {
+    tenantId: entry.tenantId, ref: `cashcode:${entry.redemptionId}`, source: entry.source, method: "cash", amount: entry.amount.toFixed(2),
+    sessionId: entry.sessionId, voucherId: entry.voucher.id, kioskKeyId: entry.kioskKeyId ?? null, cashierName: `Kode cash ${entry.voucher.code}`, gatewayRef: entry.voucher.code,
+  });
+}
 
 /** Adds the pending extra prints to the session. The row is locked, so two confirmations can never add the charge twice. */
 async function completeAdditionalPrintPayment(tx: Tx, tenantId: string, sessionId: string, unitPrice: number): Promise<boolean> {
@@ -458,19 +466,21 @@ paymentRouter.post("/additional-print/voucher", requireKioskAuth, limitVoucherGu
   const config = await getPrintingConfig(tenantId, sessionId);
   if (!sessionId || quantity < 1 || quantity > config.max || !config.enabled) return res.status(400).json({ error: "Permintaan print tambahan tidak valid" });
 
-  const [session] = await db.select({ paymentStatus: sessions.paymentStatus }).from(sessions).where(and(eq(sessions.id, sessionId), eq(sessions.tenantId, tenantId)));
+  const [session] = await db.select({ paymentStatus: sessions.paymentStatus, eventId: sessions.eventId }).from(sessions).where(and(eq(sessions.id, sessionId), eq(sessions.tenantId, tenantId)));
   if (!session) return res.status(404).json({ error: "Sesi tidak ditemukan" });
   if (session.paymentStatus !== "success") return res.status(400).json({ error: "Sesi belum lunas" });
 
   const found = await findRedeemableVoucher(tenantId, code, req.kioskKeyId);
   if ("error" in found) return res.status(found.status).json({ error: found.error });
   const voucher = found.voucher;
-  if (voucher.eventId) return res.status(400).json({ error: "Voucher event hanya untuk memulai sesi foto, bukan cetak tambahan." });
+  // An event's cash code also takes money for extra prints of that same event; its other codes only start sessions.
+  if (voucher.eventId && !(voucher.voucherType === "cash_code" && voucher.eventId === session.eventId)) return res.status(400).json({ error: "Voucher event hanya untuk memulai sesi foto, bukan cetak tambahan." });
   if (voucher.frameId) return res.status(400).json({ error: "Voucher frame custom hanya untuk memulai sesi foto, bukan cetak tambahan." });
   const chargeAmount = quantity * config.price;
 
-  const isCash = voucher.voucherType === "cash";
-  if (isCash) {
+  const isCash = isCashVoucher(voucher.voucherType);
+  const prepaid = voucher.voucherType === "cash"; // money already booked when the cashier received it
+  if (prepaid) {
     const short = cashShortfall(voucher, chargeAmount, "Total cetak tambahan");
     if (short) return res.status(short.status).json({ error: short.error });
   }
@@ -482,13 +492,14 @@ paymentRouter.post("/additional-print/voucher", requireKioskAuth, limitVoucherGu
   const applied = await db.transaction(async (tx) => {
     const [locked] = await tx.select({ paymentStatus: sessions.paymentStatus }).from(sessions).where(and(eq(sessions.id, sessionId), eq(sessions.tenantId, tenantId))).for("update");
     if (locked?.paymentStatus !== "success") return { error: "Sesi belum lunas", status: 400 };
-    if (!(await claimVoucherUse(tx, voucher, isCash))) return { ...VOUCHER_TAKEN, status: 410 };
+    if (!(await claimVoucherUse(tx, voucher, prepaid))) return { ...VOUCHER_TAKEN, status: 410 };
     await tx.update(sessions).set({ additionalPrintsPending: quantity }).where(and(eq(sessions.id, sessionId), eq(sessions.tenantId, tenantId)));
     await completeAdditionalPrintPayment(tx, tenantId, sessionId, config.price);
-    await tx.insert(voucherRedemptions).values({
+    const [redemption] = await tx.insert(voucherRedemptions).values({
       tenantId, voucherId: voucher.id, sessionId, redemptionPurpose: "additional_print", kioskKeyId: req.kioskKeyId ?? null,
       originalAmount: chargeAmount.toFixed(2), discountAmount: discount.toFixed(2), finalAmount: (isCash ? chargeAmount : 0).toFixed(2),
-    });
+    }).returning({ id: voucherRedemptions.id });
+    if (voucher.voucherType === "cash_code") await recordCashCode(tx, { tenantId, voucher, sessionId, redemptionId: redemption.id, source: "additional_print", amount: chargeAmount, kioskKeyId: req.kioskKeyId });
     return null;
   });
   if (applied) return res.status(applied.status).json({ error: applied.error });
@@ -573,7 +584,7 @@ paymentRouter.post("/voucher", requireKioskAuth, limitVoucherGuesses, requireAct
     if (!session) return { error: "Sesi tidak ditemukan", status: 404 };
     const [discounted] = await tx.select({ id: voucherRedemptions.id }).from(voucherRedemptions)
       .innerJoin(vouchers, eq(voucherRedemptions.voucherId, vouchers.id))
-      .where(and(eq(voucherRedemptions.sessionId, sessionId), eq(voucherRedemptions.redemptionPurpose, "session"), ne(vouchers.voucherType, "cash"))).limit(1);
+      .where(and(eq(voucherRedemptions.sessionId, sessionId), eq(voucherRedemptions.redemptionPurpose, "session"), notInArray(vouchers.voucherType, ["cash", "cash_code"]))).limit(1);
     const refusal = sessionRefusesVoucher(session, voucher, Boolean(discounted));
     if (refusal) return refusal;
     // An event's codes work only in that event, and a voucher-entry event accepts nothing else (its session costs Rp 0,
@@ -584,23 +595,28 @@ paymentRouter.post("/voucher", requireKioskAuth, limitVoucherGuesses, requireAct
       if (event?.voucherOnly) return { error: "Event ini memakai voucher khusus event.", status: 403 };
     }
 
-    const originalAmount = Number(session.totalAmount ?? 0);
-    const isCash = voucher.voucherType === "cash";
-    if (isCash) {
+    let originalAmount = Number(session.totalAmount ?? 0);
+    const isCash = isCashVoucher(voucher.voucherType);
+    const cashCode = voucher.voucherType === "cash_code";
+    if (voucher.voucherType === "cash") {
       const short = cashShortfall(voucher, originalAmount, "Total sesi");
       if (short) return short;
     }
+    // A cash code takes the session's price. Where the session itself has none (a voucher-entry event), the code's own nominal.
+    if (cashCode && originalAmount <= 0) originalAmount = Math.round(Number(voucher.cashAmount ?? 0));
+    if (cashCode && originalAmount <= 0) return { error: "Sesi ini tidak punya harga. Isi nominal pada kode cash di admin.", status: 400 };
     const { discount, payable } = isCash ? { discount: 0, payable: originalAmount } : discountFor(voucher, originalAmount);
-    if (!(await claimVoucherUse(tx, voucher, isCash))) return { ...VOUCHER_TAKEN, status: 410 };
+    if (!(await claimVoucherUse(tx, voucher, voucher.voucherType === "cash"))) return { ...VOUCHER_TAKEN, status: 410 };
     const paid = isCash || payable === 0;
     await tx.update(sessions).set(isCash
-      ? { paymentStatus: "success", paymentMethod: "cash", voucherCode: voucher.code }
-      : { paymentStatus: paid ? "success" : "pending", paymentMethod: "voucher", voucherCode: voucher.code, totalAmount: payable.toFixed(2) })
+      ? { paymentStatus: "success", paymentMethod: "cash", voucherCode: voucher.code, ...(cashCode ? { totalAmount: originalAmount.toFixed(2) } : {}) }
+      : { paymentStatus: paid ? "success" : "pending", paymentMethod: voucher.voucherType === "staff" ? "staff" : "voucher", voucherCode: voucher.code, totalAmount: payable.toFixed(2) })
       .where(and(eq(sessions.id, sessionId), eq(sessions.tenantId, tenantId)));
-    await tx.insert(voucherRedemptions).values({
+    const [redemption] = await tx.insert(voucherRedemptions).values({
       tenantId, voucherId: voucher.id, sessionId, redemptionPurpose: "session", kioskKeyId: req.kioskKeyId ?? null,
       originalAmount: originalAmount.toFixed(2), discountAmount: discount.toFixed(2), finalAmount: payable.toFixed(2),
-    });
+    }).returning({ id: voucherRedemptions.id });
+    if (cashCode) await recordCashCode(tx, { tenantId, voucher, sessionId, redemptionId: redemption.id, source: "session", amount: originalAmount, kioskKeyId: req.kioskKeyId });
     return { ok: true as const, isCash, paid, amount: payable, discount };
   });
   if (!("ok" in outcome)) return res.status(outcome.status).json({ error: outcome.error });

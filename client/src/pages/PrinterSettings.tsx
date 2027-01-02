@@ -7,6 +7,7 @@ import { PAPER_OPTIONS, printLayoutFromConfig } from "@/lib/printLayout";
 import Select from "@/components/Select";
 import PaperSizePicker from "@/components/PaperSizePicker";
 import PrinterConnectionPanel, { usePrinterConnections } from "@/components/PrinterConnectionPanel";
+import CashReceiptSetting from "@/components/CashReceiptSetting";
 import { CONNECTION_LABEL } from "@/lib/printerConnection";
 
 type PrinterDraft = Pick<BoothConfig, "autoPrintEnabled" | "printerName" | "printCopies" | "printPaperSize" | "printFit" | "printMarginMm" | "printTwoUp">;
@@ -293,6 +294,8 @@ export default function PrinterSettings() {
           </div>
         </div>
       )}
+
+      {tab === "print" && <CashReceiptSetting />}
 
       {tab === "guide" && (
         <section className={sectionClass}>

@@ -32,7 +32,8 @@ export default function VoucherManagement() {
   // --- Single voucher CRUD (relocated, unchanged) ---------------------------
   const [view, setView] = useState<"vouchers" | "bulk" | "report">("vouchers");
   const [vouchers, setVouchers] = useState<any[]>([]);
-  const [voucherDraft, setVoucherDraft] = useState({ code: "", discountType: "percent", discountValue: "10", maxUses: "", startsAt: "", expiresAt: "" });
+  const emptyDraft = { voucherType: "discount", cashAmount: "", code: "", discountType: "percent", discountValue: "10", maxUses: "", startsAt: "", expiresAt: "" };
+  const [voucherDraft, setVoucherDraft] = useState(emptyDraft);
   const [editingVoucherId, setEditingVoucherId] = useState<string | null>(null);
   const [editingVoucher, setEditingVoucher] = useState<Record<string, string>>({});
 
@@ -43,7 +44,7 @@ export default function VoucherManagement() {
     if (!voucherDraft.code.trim()) return;
     try {
       await api.createVoucher({ ...voucherDraft, ...draftScope, maxUses: voucherDraft.maxUses || null, active: true });
-      setVoucherDraft({ code: "", discountType: "percent", discountValue: "10", maxUses: "", startsAt: "", expiresAt: "" });
+      setVoucherDraft(emptyDraft);
       refreshVouchers();
       pushToast({ type: "success", title: "Voucher dibuat" });
     } catch (error) {
@@ -106,7 +107,7 @@ export default function VoucherManagement() {
   };
 
   // --- Bulk generation (new) -------------------------------------------------
-  const [bulkDraft, setBulkDraft] = useState({ count: "10", codePrefix: "PROMO", discountType: "percent", discountValue: "10", maxUses: "1", startsAt: "", expiresAt: "" });
+  const [bulkDraft, setBulkDraft] = useState({ voucherType: "discount", count: "10", codePrefix: "PROMO", discountType: "percent", discountValue: "10", maxUses: "1", startsAt: "", expiresAt: "" });
   const [bulkGenerating, setBulkGenerating] = useState(false);
   const [bulkResult, setBulkResult] = useState<any[] | null>(null);
 
@@ -188,13 +189,19 @@ export default function VoucherManagement() {
         <details className="group mt-5 rounded-2xl border border-accent/20 bg-accent/[0.04] p-4">
           <summary className="cursor-pointer list-none text-xs font-semibold uppercase tracking-[0.16em] text-accent">+ Buat voucher baru <span className="ml-1 normal-case tracking-normal text-fg/40 group-open:hidden">(klik untuk membuka form)</span></summary>
           <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <Field label="Kategori"><Select className={inputClass} value={voucherDraft.voucherType} onChange={(e) => setVoucherDraft({ ...voucherDraft, voucherType: e.target.value })}><option value="discount">Pengunjung / promo</option><option value="staff">Karyawan / gratis</option><option value="cash_code">Kode cash (dipakai petugas)</option></Select></Field>
             <Field label="Kode voucher"><input className={inputClass} placeholder="HEMAT50" value={voucherDraft.code} onChange={(e) => setVoucherDraft({ ...voucherDraft, code: e.target.value.toUpperCase() })} /></Field>
-            <Field label="Jenis diskon"><Select className={inputClass} value={voucherDraft.discountType} onChange={(e) => setVoucherDraft({ ...voucherDraft, discountType: e.target.value })}><option value="percent">Persen (%)</option><option value="fixed">Potongan Rp</option><option value="free">Gratis</option></Select></Field>
-            <Field label="Nilai diskon"><input className={inputClass} type="number" min={0} placeholder="10" value={voucherDraft.discountValue} onChange={(e) => setVoucherDraft({ ...voucherDraft, discountValue: e.target.value })} /></Field>
+            {voucherDraft.voucherType === "discount" && <>
+              <Field label="Jenis diskon"><Select className={inputClass} value={voucherDraft.discountType} onChange={(e) => setVoucherDraft({ ...voucherDraft, discountType: e.target.value })}><option value="percent">Persen (%)</option><option value="fixed">Potongan Rp</option><option value="free">Gratis</option></Select></Field>
+              <Field label="Nilai diskon"><input className={inputClass} type="number" min={0} placeholder="10" value={voucherDraft.discountValue} onChange={(e) => setVoucherDraft({ ...voucherDraft, discountValue: e.target.value })} /></Field>
+            </>}
+            {voucherDraft.voucherType === "cash_code" && <Field label="Nominal (opsional)"><input className={inputClass} type="number" min={0} placeholder="Ikut harga sesi" value={voucherDraft.cashAmount} onChange={(e) => setVoucherDraft({ ...voucherDraft, cashAmount: e.target.value })} /></Field>}
             <Field label="Kuota penggunaan"><input className={inputClass} type="number" min={1} placeholder="Tanpa batas" value={voucherDraft.maxUses} onChange={(e) => setVoucherDraft({ ...voucherDraft, maxUses: e.target.value })} /></Field>
             <Field label="Mulai aktif"><input className={inputClass} type="datetime-local" value={voucherDraft.startsAt} onChange={(e) => setVoucherDraft({ ...voucherDraft, startsAt: e.target.value })} /></Field>
             <Field label="Berakhir"><input className={inputClass} type="datetime-local" value={voucherDraft.expiresAt} onChange={(e) => setVoucherDraft({ ...voucherDraft, expiresAt: e.target.value })} /></Field>
           </div>
+          {voucherDraft.voucherType === "staff" && <p className="mt-2 text-xs text-fg/50">Gratis untuk karyawan. Dicatat terpisah di laporan dan tidak dihitung sebagai pemasukan.</p>}
+          {voucherDraft.voucherType === "cash_code" && <p className="mt-2 text-xs text-fg/50">Petugas mengetik kode ini setelah menerima uang tunai. Tiap pemakaian dicatat sebagai cash. Kosongkan kuota agar bisa dipakai berkali-kali; minimal 4 karakter.</p>}
           <div className="mt-3"><BoothScopePicker booths={booths} value={draftScope} onChange={setDraftScope} /></div>
           <button onClick={createVoucher} disabled={!voucherDraft.code.trim() || !scopeReady(draftScope)} className="mt-4 rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40">+ Tambah voucher</button>
         </details>
@@ -204,8 +211,10 @@ export default function VoucherManagement() {
               {editingVoucherId === voucher.id ? (
                 <div className="grid gap-3 sm:grid-cols-2">
                   <Field label="Kode"><input className={inputClass} value={editingVoucher.code ?? ""} onChange={(e) => setEditingVoucher({ ...editingVoucher, code: e.target.value.toUpperCase() })} /></Field>
-                  <Field label="Jenis"><Select className={inputClass} value={editingVoucher.discountType ?? "percent"} onChange={(e) => setEditingVoucher({ ...editingVoucher, discountType: e.target.value })}><option value="percent">Persen</option><option value="fixed">Nominal</option><option value="free">Gratis</option></Select></Field>
-                  <Field label="Nilai"><input className={inputClass} type="number" value={editingVoucher.discountValue ?? "0"} onChange={(e) => setEditingVoucher({ ...editingVoucher, discountValue: e.target.value })} /></Field>
+                  {voucher.voucherType === "discount" && <>
+                    <Field label="Jenis"><Select className={inputClass} value={editingVoucher.discountType ?? "percent"} onChange={(e) => setEditingVoucher({ ...editingVoucher, discountType: e.target.value })}><option value="percent">Persen</option><option value="fixed">Nominal</option><option value="free">Gratis</option></Select></Field>
+                    <Field label="Nilai"><input className={inputClass} type="number" value={editingVoucher.discountValue ?? "0"} onChange={(e) => setEditingVoucher({ ...editingVoucher, discountValue: e.target.value })} /></Field>
+                  </>}
                   <Field label="Kuota"><input className={inputClass} type="number" placeholder="Tanpa batas" value={editingVoucher.maxUses ?? ""} onChange={(e) => setEditingVoucher({ ...editingVoucher, maxUses: e.target.value })} /></Field>
                   <Field label="Mulai aktif"><input className={inputClass} type="datetime-local" value={editingVoucher.startsAt ?? ""} onChange={(e) => setEditingVoucher({ ...editingVoucher, startsAt: e.target.value })} /></Field>
                   <Field label="Berakhir"><input className={inputClass} type="datetime-local" value={editingVoucher.expiresAt ?? ""} onChange={(e) => setEditingVoucher({ ...editingVoucher, expiresAt: e.target.value })} /></Field>
@@ -213,7 +222,7 @@ export default function VoucherManagement() {
                   <div className="flex gap-2 sm:col-span-2"><button onClick={saveVoucherEdit} disabled={!scopeReady(editScope)} className="rounded-xl bg-accent px-4 py-2 text-xs font-semibold disabled:opacity-40">Simpan perubahan</button><button onClick={() => setEditingVoucherId(null)} className="rounded-xl border border-fg/15 px-4 py-2 text-xs">Batal</button></div>
                 </div>
               ) : <div className="flex items-start justify-between gap-3">
-                <div><p className="font-semibold tracking-[0.16em] text-accent">{voucher.code}</p><p className="mt-1 text-lg font-semibold">{voucher.discountType === "percent" ? `${voucher.discountValue}%` : voucher.discountType === "free" ? "Gratis" : `Rp ${Number(voucher.discountValue).toLocaleString("id-ID")}`}</p><p className="mt-1 text-xs text-fg/45">Dipakai {voucher.usedCount}{voucher.maxUses === null ? " · Tanpa batas" : ` dari ${voucher.maxUses}`} · {voucher.startsAt ? new Date(voucher.startsAt).toLocaleDateString("id-ID") : "Mulai sekarang"}</p><p className={`mt-1 text-xs font-medium ${voucher.boothScope === "selected" ? "text-amber-600" : "text-fg/45"}`}>Berlaku di: {scopeText(voucher.boothScope, voucher.boothIds, booths)}</p></div>
+                <div><p className="font-semibold tracking-[0.16em] text-accent">{voucher.code}</p><p className="mt-1 text-lg font-semibold">{voucher.voucherType === "staff" ? "Karyawan / gratis" : voucher.voucherType === "cash_code" ? `Kode cash${voucher.cashAmount ? ` · ${money(Number(voucher.cashAmount))}` : ""}` : voucher.discountType === "percent" ? `${voucher.discountValue}%` : voucher.discountType === "free" ? "Gratis" : `Rp ${Number(voucher.discountValue).toLocaleString("id-ID")}`}</p><p className="mt-1 text-xs text-fg/45">Dipakai {voucher.usedCount}{voucher.maxUses === null ? " · Tanpa batas" : ` dari ${voucher.maxUses}`} · {voucher.startsAt ? new Date(voucher.startsAt).toLocaleDateString("id-ID") : "Mulai sekarang"}</p><p className={`mt-1 text-xs font-medium ${voucher.boothScope === "selected" ? "text-amber-600" : "text-fg/45"}`}>Berlaku di: {scopeText(voucher.boothScope, voucher.boothIds, booths)}</p></div>
                 <span className={`rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider ${voucher.active ? "bg-emerald-400/15 text-emerald-200" : "bg-fg/10 text-fg/50"}`}>{voucher.active ? "Aktif" : "Nonaktif"}</span>
               </div>}
               <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-fg/10 pt-3">
@@ -234,6 +243,7 @@ export default function VoucherManagement() {
         <h2 className="font-display text-xl font-semibold">Buat banyak sekaligus</h2>
         <p className="mt-1 text-sm text-[var(--kiosk-muted)]">Generate banyak kode unik dengan aturan diskon/kuota/periode yang sama — misalnya 50 kode 20% off untuk dibagikan di sebuah event.</p>
         <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <Field label="Kategori"><Select className={inputClass} value={bulkDraft.voucherType} onChange={(e) => setBulkDraft({ ...bulkDraft, voucherType: e.target.value })}><option value="discount">Pengunjung / promo</option><option value="staff">Karyawan / gratis</option></Select></Field>
           <Field label="Jumlah kode"><input className={inputClass} type="number" min={1} max={500} value={bulkDraft.count} onChange={(e) => setBulkDraft({ ...bulkDraft, count: e.target.value })} /></Field>
           <Field label="Prefix kode"><input className={inputClass} placeholder="PROMO" value={bulkDraft.codePrefix} onChange={(e) => setBulkDraft({ ...bulkDraft, codePrefix: e.target.value.toUpperCase() })} /></Field>
           <Field label="Jenis diskon"><Select className={inputClass} value={bulkDraft.discountType} onChange={(e) => setBulkDraft({ ...bulkDraft, discountType: e.target.value })}><option value="percent">Persen (%)</option><option value="fixed">Potongan Rp</option><option value="free">Gratis</option></Select></Field>
@@ -275,12 +285,13 @@ export default function VoucherManagement() {
         </div>
         <div className="mt-5 overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <thead className="text-fg/45"><tr><th className="p-3">Waktu</th><th className="p-3">Kode</th><th className="p-3">Booth</th><th className="p-3">Tujuan</th><th className="p-3">Diskon</th><th className="p-3">Dibayar</th></tr></thead>
+            <thead className="text-fg/45"><tr><th className="p-3">Waktu</th><th className="p-3">Kode</th><th className="p-3">Kategori</th><th className="p-3">Booth</th><th className="p-3">Tujuan</th><th className="p-3">Diskon</th><th className="p-3">Dibayar</th></tr></thead>
             <tbody>
               {(report?.items ?? []).map((item) => (
                 <tr key={item.id} className="border-t border-fg/10">
                   <td className="p-3 text-fg/60">{new Date(item.redeemedAt).toLocaleString("id-ID")}</td>
                   <td className="p-3 font-semibold text-accent">{item.code}</td>
+                  <td className="p-3 text-fg/60">{item.voucherType === "staff" ? "Karyawan" : item.voucherType === "cash_code" || item.voucherType === "cash" ? "Cash" : "Pengunjung"}</td>
                   <td className="p-3 text-fg/60">{item.boothLabel ?? "-"}</td>
                   <td className="p-3">{item.redemptionPurpose === "additional_print" ? "Print tambahan" : "Sesi"}</td>
                   <td className="p-3">{money(Number(item.discountAmount))}</td>

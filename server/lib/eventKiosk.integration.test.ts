@@ -71,6 +71,7 @@ describe.skipIf(!PGlite)("event kiosk flow (real SQL)", () => {
     const app = express();
     app.use(express.json());
     app.use("/events", (await import("../routes/events.js")).eventsRouter);
+    app.use("/public", (await import("../routes/publicEventGallery.js")).publicEventGalleryRouter);
     app.use("/sessions", (await import("../routes/sessions.js")).sessionsRouter);
     app.use("/payment", (await import("../routes/payment.js")).paymentRouter);
     app.use("/config", (await import("../routes/config.js")).configRouter);
@@ -166,6 +167,110 @@ describe.skipIf(!PGlite)("event kiosk flow (real SQL)", () => {
     expect(session.body.totalAmount).toBe("30000.00");
     expect((await call("POST", `/sessions/${session.body.id}/mark-event-free`, {})).status).toBe(403);
     await call("DELETE", `/events/${created.body.event.id}`);
+  });
+
+  it("event report: cash code, visitor and staff vouchers, QRIS and extra prints stay apart, with a fixed share per paid session", async () => {
+    const share = { partnerName: "Damar Valley", mode: "fixed", value: 10000 };
+    const created = await call("POST", "/events", event({ freeEntry: false, entryPrice: 35000, extraPrintPrice: 5000, extraPrintMax: 3, revenueShare: share }));
+    expect(created.body.event.revenueShare).toMatchObject({ partnerName: "Damar Valley", value: 10000, includeStaff: false });
+    const eventId = created.body.event.id as string;
+
+    expect((await call("POST", `/events/${eventId}/vouchers`, { category: "cash_code", codes: ["abc"] })).status).toBe(400); // too easy to stumble upon
+    expect((await call("POST", `/events/${eventId}/vouchers`, { category: "cash_code", codes: ["tunai27"] })).body.added).toBe(1);
+    await call("POST", `/events/${eventId}/vouchers`, { category: "staff", codes: ["KRU-1"], maxUses: 5 });
+    await call("POST", `/events/${eventId}/vouchers`, { category: "discount", codes: ["TAMU-1"] });
+
+    const redeem = async (code: string) => {
+      const s = await newSession();
+      const r = await call("POST", "/payment/voucher", { sessionId: s.body.id, code });
+      expect(r.body.valid).toBe(true);
+      return { id: s.body.id as string, result: r.body };
+    };
+    const cashA = await redeem("tunai27");
+    const cashB = await redeem("TUNAI27"); // the same code, again
+    expect(cashA.result).toMatchObject({ cash: true, amount: 35000 });
+    const staff = await redeem("KRU-1");
+    await redeem("TAMU-1");
+    const extra = await call("POST", "/payment/additional-print/voucher", { sessionId: cashB.id, code: "TUNAI27", quantity: 2 });
+    expect(extra.body).toMatchObject({ valid: true, cash: true });
+    const qris = await newSession();
+    await pg.exec(`UPDATE sessions SET payment_status = 'success', payment_method = 'qris' WHERE id = '${qris.body.id}';
+      INSERT INTO payment_records (tenant_id, ref, source, method, provider, amount, session_id) VALUES ('${TENANT}', 'q1', 'session', 'qris', 'doku', 35000, '${qris.body.id}');`);
+    await newSession(); // abandoned before paying
+
+    const report = (await call("GET", `/events/${eventId}/report`)).body;
+    expect(report.totals).toMatchObject({
+      sessions: 5, paidSessions: 3, unpaid: 1,
+      qris: { count: 1, amount: 35000 }, cash: { count: 2, amount: 70000 },
+      voucher: { count: 1 }, staff: { count: 1 }, extraPrint: { sheets: 2, amount: 10000 },
+      gross: 115000, partner: 30000, owner: 85000,
+    });
+    expect(report.rows.find((r: { sessionId: string }) => r.sessionId === staff.id)).toMatchObject({ category: "staff", gross: 0, partner: 0, voucherCode: "KRU-1" });
+    expect(report.rows.find((r: { sessionId: string }) => r.sessionId === cashB.id)).toMatchObject({ category: "cash", cash: 45000, extra: 10000, partner: 10000, owner: 35000 });
+    expect(report.vouchers.find((v: { code: string }) => v.code === "TUNAI27")).toMatchObject({ category: "cash", uses: 3, amount: 80000 });
+
+    expect((await call("GET", `/events/${eventId}/stats`)).body.totals).toMatchObject({ revenue: 115000, paid: 3, free: 2 });
+    expect((await call("GET", `/events/${eventId}/sessions/${cashA.id}`)).body.id).toBe(cashA.id);
+    expect((await call("GET", `/events/${eventId}/sessions/${crypto.randomUUID()}`)).status).toBe(404);
+    expect((await call("GET", `/events/${eventId}/report?from=2099-01-01`)).body.totals.sessions).toBe(0);
+
+    // Staff sessions count for the partner only when the tenant says so; an app that does not send the field keeps it.
+    await call("PUT", `/events/${eventId}`, event({ freeEntry: false, entryPrice: 35000, revenueShare: { ...share, includeStaff: true } }));
+    await call("PUT", `/events/${eventId}`, event({ freeEntry: false, entryPrice: 35000 }));
+    expect((await call("GET", `/events/${eventId}/report`)).body.totals).toMatchObject({ partner: 40000, owner: 75000 });
+    await call("DELETE", `/events/${eventId}`);
+  });
+
+  it("public gallery: only framed results of that event, only through its link, and never an address the booth made up", async () => {
+    const eventId = (await call("POST", "/events", event({}))).body.event.id as string;
+    const dir = path.join(process.cwd(), "storage", TENANT, "uji-galeri");
+    fs.mkdirSync(dir, { recursive: true });
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEElEQVR4nGP4z8CAFWEXHbQSACj/P8Fu7N9hAAAAAElFTkSuQmCC", "base64");
+    fs.writeFileSync(path.join(dir, "a.png"), png);
+    try {
+      const add = async (strip: string | null) => {
+        const id = (await newSession()).body.id as string;
+        await pg.exec(`UPDATE sessions SET strip_url = ${strip ? `'${strip}'` : "NULL"}, customer_whatsapp = '0800' WHERE id = '${id}'`);
+        return id;
+      };
+      const good = await add(`/storage/${TENANT}/uji-galeri/a.png`);
+      await add(null); // no frame: not listed
+      const traversal = await add(`/storage/${TENANT}/../../package.json`);
+      const internal = await add("http://127.0.0.1:1/secret");
+
+      const url = (await call("PUT", `/events/${eventId}/public-gallery`, { enabled: true })).body.url as string;
+      const token = url.split("/#/g/")[1];
+      const list = (await call("GET", `/public/event-gallery/${token}`)).body;
+      expect(list.items.map((i: { id: string }) => i.id)).toEqual([good, traversal, internal]);
+      expect(Object.keys(list.items[0])).toEqual(["id", "at"]);
+
+      const image = await fetch(`${base}/public/event-gallery/${token}/${good}/image?download=1`);
+      expect(image.headers.get("content-disposition")).toContain("attachment");
+      expect(Buffer.from(await image.arrayBuffer())).toEqual(png);
+      const thumb = await fetch(`${base}/public/event-gallery/${token}/${good}/thumb`);
+      expect(thumb.status).toBe(200);
+      for (const bad of [traversal, internal]) expect((await fetch(`${base}/public/event-gallery/${token}/${bad}/image`)).status).toBe(404);
+
+      await call("PUT", `/events/${eventId}/public-gallery`, { enabled: false });
+      expect((await call("GET", `/public/event-gallery/${token}`)).status).toBe(404);
+      expect((await fetch(`${base}/public/event-gallery/${token}/${good}/image`)).status).toBe(404);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(path.join(process.cwd(), "storage", ".thumbs", TENANT), { recursive: true, force: true });
+      await call("DELETE", `/events/${eventId}`);
+    }
+  });
+
+  it("a frame uploaded on a saved event is offered at once, without saving the event again", async () => {
+    const eventId = (await call("POST", "/events", event({}))).body.event.id as string;
+    const frameId = crypto.randomUUID();
+    await pg.exec(`INSERT INTO templates (id, tenant_id, name, category, frame_image_url, slots, canvas_width, canvas_height) VALUES ('${frameId}', '${TENANT}', 'Baru', '__event', '/storage/x.png', '[]', 1200, 1800)`);
+    expect((await call("POST", `/events/${eventId}/frames`, { templateId: frameId })).status).toBe(200);
+    expect((await call("POST", `/events/${eventId}/frames`, { templateId: frameId })).status).toBe(200);
+    expect((await call("POST", `/events/${eventId}/frames`, { templateId: crypto.randomUUID() })).status).toBe(404);
+    const listed = (await call("GET", "/events")).body.events.find((e: { id: string }) => e.id === eventId);
+    expect(listed.frameIds).toEqual([frameId]);
+    await call("DELETE", `/events/${eventId}`);
   });
 
   it("a Rp 0 session needs no event to be marked free", async () => {

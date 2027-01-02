@@ -125,7 +125,7 @@ export async function previewDoc(deck: Deck, index: number): Promise<string> {
 }
 
 // ---- Chrome ----
-function findChrome(): string {
+export function findChrome(): string {
   const candidates = [
     process.env.CHROME_PATH,
     "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",

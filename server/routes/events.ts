@@ -1,9 +1,12 @@
 import { Router } from "express";
 import crypto from "node:crypto";
-import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { eventBooths, eventFrames, events, kioskKeys, sessions, templates, vouchers } from "../db/schema.js";
 import { requireAdminAuth } from "../middleware/adminAuth.js";
+import { VOUCHER_CATEGORIES } from "../lib/voucherRules.js";
+import { appBaseUrl } from "../lib/urls.js";
+import { eventReportHtml, loadEventReport, parseReportRange, renderReportPdf } from "../lib/eventReport.js";
 import { requireKioskAuth } from "../middleware/kioskAuth.js";
 import { validateUuidParam } from "../middleware/validateUuidParam.js";
 import { logEvent } from "../lib/platformEvents.js";
@@ -79,7 +82,7 @@ async function boothIdsOf(eventIds: string[]): Promise<Map<string, string[]>> {
 }
 
 const serialize = (e: EventRow, used: number, boothIds: string[], frameIds: string[] = []) => ({
-  id: e.id, name: e.name, description: e.description, imageUrl: e.imageUrl, enabled: e.enabled,
+  id: e.id, name: e.name, description: e.description, revenueShare: e.revenueShare ?? null, imageUrl: e.imageUrl, enabled: e.enabled,
   startsAt: e.startsAt ? new Date(e.startsAt).toISOString() : null,
   endsAt: e.endsAt ? new Date(e.endsAt).toISOString() : null,
   freeEntry: e.freeEntry, voucherOnly: e.voucherOnly, entryPrice: e.entryPrice, extraPrintPrice: e.extraPrintPrice, extraPrintMax: e.extraPrintMax, timerEnabled: e.timerEnabled, sessionTimerMinutes: e.sessionTimerMinutes, maxPhotos: e.maxPhotos,
@@ -134,7 +137,7 @@ async function saveEvent(tenantId: string, id: string | null, body: unknown): Pr
     name: v.name, description: v.description, enabled: v.enabled, startsAt: v.startsAt, endsAt: v.endsAt, freeEntry: v.freeEntry,
     voucherOnly: v.voucherOnly, entryPrice: v.entryPrice, extraPrintPrice: v.extraPrintPrice, extraPrintMax: v.extraPrintMax,
     timerEnabled: v.timerEnabled, sessionTimerMinutes: v.sessionTimerMinutes, maxPhotos: v.maxPhotos, hasGif: v.hasGif, hasVideo: v.hasVideo,
-    sessionCap: v.sessionCap, ...(imageUrl !== undefined ? { imageUrl } : {}), updatedAt: new Date(),
+    sessionCap: v.sessionCap, ...(imageUrl !== undefined ? { imageUrl } : {}), ...(v.revenueShare !== undefined ? { revenueShare: v.revenueShare } : {}), updatedAt: new Date(),
   };
   const eventId = await db.transaction(async (tx) => {
     let target = id;
@@ -195,12 +198,26 @@ eventsRouter.delete("/:id", admin, async (req, res) => {
   res.json({ ok: true });
 });
 
+// POST /api/events/:id/frames — { templateId } offers one more frame on this event at once, so an upload is never left behind
+// because the event form was not saved afterwards.
+eventsRouter.post("/:id/frames", admin, async (req, res) => {
+  const tenantId = req.tenantId!;
+  const event = await ownEvent(tenantId, String(req.params.id));
+  const templateId = String(req.body?.templateId ?? "");
+  if (!event || !/^[0-9a-f-]{36}$/i.test(templateId)) return res.status(404).json({ error: "Event tidak ditemukan" });
+  const [frame] = await db.select({ category: templates.category }).from(templates).where(and(eq(templates.id, templateId), eq(templates.tenantId, tenantId)));
+  if (!frame || frame.category === "__stopmotion" || frame.category === "__custom") return res.status(404).json({ error: "Frame tidak ditemukan" });
+  await db.insert(eventFrames).values({ eventId: event.id, templateId }).onConflictDoNothing();
+  await db.update(events).set({ updatedAt: new Date() }).where(and(eq(events.id, event.id), eq(events.tenantId, tenantId))); // booths reload on a new version
+  res.json({ ok: true });
+});
+
 // ---- entry vouchers of one event: generated here, or typed in from the organiser's own printed tickets -------------------
 eventsRouter.get("/:id/vouchers", admin, async (req, res) => {
   const tenantId = req.tenantId!;
   const event = await ownEvent(tenantId, String(req.params.id));
   if (!event) return res.status(404).json({ error: "Event tidak ditemukan" });
-  const rows = await db.select({ id: vouchers.id, code: vouchers.code, usedCount: vouchers.usedCount, maxUses: vouchers.maxUses, active: vouchers.active })
+  const rows = await db.select({ id: vouchers.id, code: vouchers.code, usedCount: vouchers.usedCount, maxUses: vouchers.maxUses, active: vouchers.active, category: vouchers.voucherType, cashAmount: vouchers.cashAmount })
     .from(vouchers).where(and(eq(vouchers.tenantId, tenantId), eq(vouchers.eventId, event.id))).orderBy(asc(vouchers.code));
   res.json({ items: rows });
 });
@@ -210,13 +227,19 @@ eventsRouter.post("/:id/vouchers", admin, async (req, res) => {
   const tenantId = req.tenantId!;
   const event = await ownEvent(tenantId, String(req.params.id));
   if (!event) return res.status(404).json({ error: "Event tidak ditemukan" });
-  const maxUses = Math.max(1, Math.min(10_000, Math.round(Number(req.body?.maxUses) || 1)));
+  const category = String(req.body?.category ?? "discount");
+  if (!(VOUCHER_CATEGORIES as readonly string[]).includes(category)) return res.status(400).json({ error: "Kategori voucher tidak valid" });
+  // A cash code is typed again for every paying guest: no number of uses = unlimited.
+  const maxUses = category === "cash_code" && !Number(req.body?.maxUses) ? null : Math.max(1, Math.min(10_000, Math.round(Number(req.body?.maxUses) || 1)));
+  const cashAmount = category === "cash_code" && Number(req.body?.cashAmount) > 0 ? Math.round(Number(req.body.cashAmount)).toFixed(2) : null;
   const manual = Array.isArray(req.body?.codes);
   let codes: string[];
   if (manual) {
     codes = [...new Set((req.body.codes as unknown[]).map((c) => String(c).trim().toUpperCase()).filter(Boolean))];
     if (codes.some((c) => c.length > 64)) return res.status(400).json({ error: "Kode voucher maksimal 64 karakter." });
+    if (category === "cash_code" && codes.some((c) => c.length < 4)) return res.status(400).json({ error: "Kode cash minimal 4 karakter." });
   } else {
+    if (category === "cash_code") return res.status(400).json({ error: "Ketik sendiri kode cash-nya." });
     const count = Math.round(Number(req.body?.count) || 0);
     const prefix = String(req.body?.prefix ?? "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 16) || "EVENT";
     if (count < 1) return res.status(400).json({ error: "Jumlah voucher minimal 1." });
@@ -227,7 +250,7 @@ eventsRouter.post("/:id/vouchers", admin, async (req, res) => {
   if (codes.length === 0) return res.status(400).json({ error: "Belum ada kode voucher." });
   if (codes.length > 2000) return res.status(400).json({ error: "Maksimal 2000 kode sekali simpan." });
   const created = await db.insert(vouchers)
-    .values(codes.map((code) => ({ tenantId, code, discountType: "free", discountValue: "0", maxUses, active: true, eventId: event.id })))
+    .values(codes.map((code) => ({ tenantId, code, voucherType: category, cashAmount, discountType: "free", discountValue: "0", maxUses, active: true, eventId: event.id })))
     .onConflictDoNothing()
     .returning({ code: vouchers.code });
   const added = new Set(created.map((r) => r.code));
@@ -259,9 +282,6 @@ eventsRouter.get("/:id/stats", admin, async (req, res) => {
       id: sessions.id,
       kioskKeyId: sessions.kioskKeyId,
       createdAt: sessions.createdAt,
-      paymentStatus: sessions.paymentStatus,
-      paymentMethod: sessions.paymentMethod,
-      totalAmount: sessions.totalAmount,
       photos: sql<number>`coalesce(jsonb_array_length(${sessions.photoUrls}), 0)`,
       hasGif: sql<boolean>`${sessions.gifUrl} is not null`,
       hasVideo: sql<boolean>`${sessions.videoUrl} is not null`,
@@ -277,7 +297,8 @@ eventsRouter.get("/:id/stats", admin, async (req, res) => {
   const label = new Map(booths.map((b) => [b.id, b.label || "Booth tanpa nama"]));
   const perBooth = new Map<string, { kioskKeyId: string | null; label: string; sessions: number; photos: number }>();
   const perHour = new Map<string, number>();
-  let photos = 0, withPhotos = 0, gifs = 0, videos = 0, contacts = 0, consents = 0, revenue = 0, free = 0, paid = 0;
+  const { totals: money } = await loadEventReport(tenantId, event);
+  let photos = 0, withPhotos = 0, gifs = 0, videos = 0, contacts = 0, consents = 0;
   for (const r of rows) {
     const photoCount = Number(r.photos) || 0;
     photos += photoCount;
@@ -286,10 +307,6 @@ eventsRouter.get("/:id/stats", admin, async (req, res) => {
     if (r.hasVideo) videos++;
     if (r.hasContact) contacts++;
     if (r.consent) consents++;
-    if (r.paymentStatus === "success") {
-      if (r.paymentMethod === "event") free++;
-      else { paid++; revenue += Number(r.totalAmount ?? 0); }
-    }
     const key = r.kioskKeyId ?? "none";
     const slot = perBooth.get(key) ?? { kioskKeyId: r.kioskKeyId, label: r.kioskKeyId ? label.get(r.kioskKeyId) ?? "Booth dihapus" : "Tanpa booth", sessions: 0, photos: 0 };
     slot.sessions++;
@@ -302,7 +319,7 @@ eventsRouter.get("/:id/stats", admin, async (req, res) => {
   const used = rows.length;
   res.json({
     event: serialize(event, used, links.get(event.id) ?? [], (await loadEventFrameIds([event.id])).get(event.id) ?? []),
-    totals: { sessions: used, completed: withPhotos, photos, gifs, videos, contacts, consents, free, paid, revenue },
+    totals: { sessions: used, completed: withPhotos, photos, gifs, videos, contacts, consents, free: money.staff.count + money.voucher.count + money.free.count, paid: money.paidSessions, revenue: money.gross },
     perBooth: [...perBooth.values()].sort((a, b) => b.sessions - a.sessions),
     timeline: [...perHour.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([hour, count]) => ({ hour: `${hour}:00:00.000Z`, count })),
     recent: recent.map((r) => ({
@@ -312,6 +329,18 @@ eventsRouter.get("/:id/stats", admin, async (req, res) => {
   });
 });
 
+const galleryColumns = {
+  id: sessions.id, createdAt: sessions.createdAt, orientation: sessions.orientation, stripUrl: sessions.stripUrl, photoUrls: sessions.photoUrls,
+  gifUrl: sessions.gifUrl, videoUrl: sessions.videoUrl, shareUrl: sessions.shareUrl, kioskKeyId: sessions.kioskKeyId,
+};
+type GalleryRow = Pick<typeof sessions.$inferSelect, keyof typeof galleryColumns>;
+const galleryItem = (r: GalleryRow, booths: Map<string, string>) => ({
+  id: r.id, createdAt: new Date(r.createdAt).toISOString(), orientation: r.orientation, shareUrl: r.shareUrl, booth: r.kioskKeyId ? booths.get(r.kioskKeyId) || null : null,
+  stripUrl: r.stripUrl ? resolveFrameUrl(r.stripUrl) : null,
+  photoUrls: (Array.isArray(r.photoUrls) ? r.photoUrls : []).map((u) => resolveFrameUrl(u)),
+  gifUrl: r.gifUrl ? resolveFrameUrl(r.gifUrl) : null, videoUrl: r.videoUrl ? resolveFrameUrl(r.videoUrl) : null,
+});
+
 // GET /api/events/:id/gallery?before=<iso>&limit=48 — this event's results, newest first, for browsing and (re)printing at the booth
 eventsRouter.get("/:id/gallery", admin, async (req, res) => {
   const tenantId = req.tenantId!;
@@ -319,22 +348,74 @@ eventsRouter.get("/:id/gallery", admin, async (req, res) => {
   if (!event) return res.status(404).json({ error: "Event tidak ditemukan" });
   const limit = Math.max(1, Math.min(96, Number(req.query.limit) || 48));
   const before = typeof req.query.before === "string" && !Number.isNaN(new Date(req.query.before).getTime()) ? new Date(req.query.before) : null;
-  const rows = await db.select({
-    id: sessions.id, createdAt: sessions.createdAt, orientation: sessions.orientation, stripUrl: sessions.stripUrl, photoUrls: sessions.photoUrls,
-    gifUrl: sessions.gifUrl, videoUrl: sessions.videoUrl, shareUrl: sessions.shareUrl, kioskKeyId: sessions.kioskKeyId,
-  }).from(sessions).where(and(eq(sessions.eventId, event.id), eq(sessions.tenantId, tenantId), sql`jsonb_array_length(${sessions.photoUrls}) > 0`, ...(before ? [sql`${sessions.createdAt} < ${before}`] : [])))
+  const rows = await db.select(galleryColumns).from(sessions).where(and(eq(sessions.eventId, event.id), eq(sessions.tenantId, tenantId), sql`jsonb_array_length(${sessions.photoUrls}) > 0`, ...(before ? [lt(sessions.createdAt, before)] : [])))
     .orderBy(desc(sessions.createdAt)).limit(limit + 1);
   const booths = new Map((await tenantBooths(tenantId)).map((b) => [b.id, b.label || ""]));
   const page = rows.slice(0, limit);
   res.json({
-    items: page.map((r) => ({
-      id: r.id, createdAt: new Date(r.createdAt).toISOString(), orientation: r.orientation, shareUrl: r.shareUrl, booth: r.kioskKeyId ? booths.get(r.kioskKeyId) || null : null,
-      stripUrl: r.stripUrl ? resolveFrameUrl(r.stripUrl) : null,
-      photoUrls: (Array.isArray(r.photoUrls) ? r.photoUrls : []).map((u) => resolveFrameUrl(u)),
-      gifUrl: r.gifUrl ? resolveFrameUrl(r.gifUrl) : null, videoUrl: r.videoUrl ? resolveFrameUrl(r.videoUrl) : null,
-    })),
+    items: page.map((r) => galleryItem(r, booths)),
     next: rows.length > limit ? new Date(page[page.length - 1].createdAt).toISOString() : null,
   });
+});
+
+// GET /api/events/:id/report?from&to — every session of the event with how it was paid, the voucher use and the profit sharing
+eventsRouter.get("/:id/report", admin, async (req, res) => {
+  const tenantId = req.tenantId!;
+  const event = await ownEvent(tenantId, String(req.params.id));
+  if (!event) return res.status(404).json({ error: "Event tidak ditemukan" });
+  const range = parseReportRange(req.query.from, req.query.to);
+  if ("error" in range) return res.status(400).json({ error: range.error });
+  res.json(await loadEventReport(tenantId, event, range));
+});
+
+// GET /api/events/:id/report.pdf — the same report as a file to hand to the partner
+eventsRouter.get("/:id/report.pdf", admin, async (req, res) => {
+  const tenantId = req.tenantId!;
+  const event = await ownEvent(tenantId, String(req.params.id));
+  if (!event) return res.status(404).json({ error: "Event tidak ditemukan" });
+  const range = parseReportRange(req.query.from, req.query.to);
+  if ("error" in range) return res.status(400).json({ error: range.error });
+  const html = eventReportHtml(await loadEventReport(tenantId, event, range), req.query.gallery !== "0");
+  try {
+    const pdf = await renderReportPdf(html);
+    res.type("application/pdf").setHeader("Content-Disposition", `attachment; filename="laporan-event-${event.id.slice(0, 8)}.pdf"`).send(pdf);
+  } catch (error) {
+    console.error("[event-report] PDF gagal dibuat", error);
+    res.status(503).json({ error: "PDF belum bisa dibuat di server ini (butuh Google Chrome atau Edge). Pakai Unduh CSV dulu." });
+  }
+});
+
+// GET /api/events/:id/sessions/:sessionId — one guest's results, opened from a session code in the report
+eventsRouter.get("/:id/sessions/:sessionId", admin, async (req, res) => {
+  const tenantId = req.tenantId!;
+  const sessionId = String(req.params.sessionId);
+  const event = await ownEvent(tenantId, String(req.params.id));
+  if (!event || !/^[0-9a-f-]{36}$/i.test(sessionId)) return res.status(404).json({ error: "Sesi tidak ditemukan" });
+  const [r] = await db.select(galleryColumns).from(sessions).where(and(eq(sessions.id, sessionId), eq(sessions.eventId, event.id), eq(sessions.tenantId, tenantId)));
+  if (!r) return res.status(404).json({ error: "Sesi tidak ditemukan" });
+  const booths = new Map((await tenantBooths(tenantId)).map((b) => [b.id, b.label || ""]));
+  res.json(galleryItem(r, booths));
+});
+
+// GET/PUT /api/events/:id/public-gallery — the link anyone can use to find and download the framed results. PUT { enabled }:
+// switching it off forgets the token, so a link that was shared stays dead even when a new one is made later.
+const galleryUrl = (token: string | null) => (token ? `${(process.env.PUBLIC_BASE_URL || appBaseUrl()).replace(/\/$/, "")}/#/g/${token}` : null);
+
+eventsRouter.get("/:id/public-gallery", admin, async (req, res) => {
+  const event = await ownEvent(req.tenantId!, String(req.params.id));
+  if (!event) return res.status(404).json({ error: "Event tidak ditemukan" });
+  res.json({ url: galleryUrl(event.publicGalleryToken) });
+});
+
+eventsRouter.put("/:id/public-gallery", admin, async (req, res) => {
+  const tenantId = req.tenantId!;
+  const event = await ownEvent(tenantId, String(req.params.id));
+  if (!event) return res.status(404).json({ error: "Event tidak ditemukan" });
+  const enabled = req.body?.enabled === true;
+  const token = enabled ? event.publicGalleryToken ?? crypto.randomBytes(18).toString("base64url") : null;
+  await db.update(events).set({ publicGalleryToken: token }).where(and(eq(events.id, event.id), eq(events.tenantId, tenantId)));
+  logEvent({ tenantId, category: "kiosk", action: enabled ? "event.gallery_published" : "event.gallery_unpublished", message: `Galeri publik event "${event.name}" ${enabled ? "dibuka" : "ditutup"}`, actorType: "tenant_admin" });
+  res.json({ url: galleryUrl(token) });
 });
 
 // GET /api/events/:id/contacts — the WhatsApp numbers / e-mails guests left during this event (for the tenant's follow-up)

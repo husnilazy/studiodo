@@ -53,6 +53,7 @@ import { runNotificationRules } from "./lib/notificationRules.js";
 import { pruneEmailLog } from "./lib/emailLog.js";
 import { logEvent } from "./lib/platformEvents.js";
 import { corsOptions, rejectForeignWrites } from "./lib/cors.js";
+import { publicEventGalleryRouter } from "./routes/publicEventGallery.js";
 
 // Without these, an error thrown outside an Express route handler (e.g. the
 // postgres driver's internal reconnect logic hitting a dead socket when
@@ -133,6 +134,7 @@ app.use("/api/public", publicInvoiceRouter);
 app.use("/api/public", publicLeadsRouter);
 app.use("/api/public", instantSignupRouter);
 app.use("/api/public", publicAssetsRouter);
+app.use("/api/public", publicEventGalleryRouter);
 app.use("/api/creator", creatorPortalRouter);
 app.use("/api/portal/notifications", notificationsTenantRouter);
 app.use("/api/portal/support", supportTenantRouter);

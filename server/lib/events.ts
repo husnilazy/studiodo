@@ -1,6 +1,6 @@
 import { and, count, eq, inArray } from "drizzle-orm";
 import { db } from "../db/client.js";
-import { eventBooths, eventFrames, events, kioskKeys, sessions } from "../db/schema.js";
+import { eventBooths, eventFrames, events, kioskKeys, sessions, type EventShare } from "../db/schema.js";
 import { logEvent } from "./platformEvents.js";
 
 // Events ("Acara"). Whether an event is live is decided HERE, on the server, from the schedule and the booth — a kiosk can
@@ -125,6 +125,7 @@ export interface EventInput {
   hasVideo: boolean;
   sessionCap: number | null;
   imageUrl?: string | null; // undefined = leave unchanged
+  revenueShare?: EventShare | null; // undefined = leave unchanged (an older app does not send it)
   kioskKeyIds: string[];
   frameIds: string[];
 }
@@ -142,6 +143,17 @@ function readInt(value: unknown, fallback: number, min: number, max: number): nu
   const n = Number(value);
   if (value === undefined || value === null || value === "" || !Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, Math.round(n)));
+}
+
+/** Pure: the event's profit sharing. Anything without a partner and a positive value means "none". */
+export function sanitizeEventShare(raw: unknown): EventShare | null {
+  if (!raw || typeof raw !== "object") return null;
+  const b = raw as Record<string, unknown>;
+  const partnerName = typeof b.partnerName === "string" ? b.partnerName.trim().slice(0, 80) : "";
+  const mode = b.mode === "percent" ? "percent" : "fixed";
+  const value = Math.max(0, Math.min(mode === "percent" ? 100 : 10_000_000, Number(b.value) || 0));
+  if (!partnerName || value <= 0) return null;
+  return { partnerName, mode, value: mode === "percent" ? Math.round(value * 100) / 100 : Math.round(value), includeExtraPrint: b.includeExtraPrint === true, includeStaff: b.includeStaff === true, includeFree: b.includeFree === true };
 }
 
 /** Pure: validates an event form body. Booth ids are filtered against the tenant's own booths by the caller. */
@@ -180,6 +192,7 @@ export function sanitizeEventInput(raw: unknown): { ok: true; value: EventInput 
       hasVideo: b.hasVideo !== false,
       sessionCap: cap,
       imageUrl: image,
+      revenueShare: b.revenueShare === undefined ? undefined : sanitizeEventShare(b.revenueShare),
       kioskKeyIds,
       revertToStandard: b.revertToStandard === true,
       branding: branding.value,

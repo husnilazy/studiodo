@@ -60,10 +60,11 @@ if ($dupes.Count -gt 1) { Warn "STORAGE_DRIVER muncul $($dupes.Count) kali di .e
 # --- 2. back up .env ------------------------------------------------------------------------------------------
 Step 2 "Cadangkan .env"
 $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
-$backupDir = Join-Path $root "storage\deploy-backups"
+# Outside storage\: everything in that folder is served publicly under /storage.
+$backupDir = Join-Path (Split-Path $root -Parent) "_deploy-backups\env"
 New-Item -ItemType Directory -Force -Path $backupDir | Out-Null
 Copy-Item ".env" (Join-Path $backupDir ".env.$stamp") -Force
-Ok "disalin ke storage\deploy-backups\.env.$stamp"
+Ok "disalin ke $backupDir\.env.$stamp"
 
 # --- 3. migrations --------------------------------------------------------------------------------------------
 if ($SkipMigrate) {

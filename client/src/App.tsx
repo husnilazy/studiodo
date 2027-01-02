@@ -13,6 +13,7 @@ import PilihFrame from "@/pages/PilihFrame";
 import Hasil from "@/pages/Hasil";
 import AdminPlaceholder from "@/pages/AdminPlaceholder";
 import ShareGallery from "@/pages/ShareGallery";
+import EventPublicGallery from "@/pages/EventPublicGallery";
 import AdminDashboard from "@/pages/AdminDashboard";
 import FrameManagement from "@/pages/FrameManagement";
 import CustomFrames from "@/pages/CustomFrames";
@@ -49,7 +50,7 @@ function GlobalIdleTimer() {
 
   useEffect(() => {
     // Jangan aktifkan idle timer di halaman ini
-    const isSafeRoute = location === "/" || location.startsWith("/admin") || location === "/m" || location === "/kasir" || location.startsWith("/superadmin") || location.startsWith("/share") || location.startsWith("/hp/") || location === "/hasil";
+    const isSafeRoute = location === "/" || location.startsWith("/admin") || location === "/m" || location === "/kasir" || location.startsWith("/superadmin") || location.startsWith("/share") || location.startsWith("/g/") || location.startsWith("/hp/") || location === "/hasil";
     // Sesi foto sudah lunas dibayar sebelum sampai di sini — 3 menit terlalu ketat untuk layar ini (customer
     // mungkin sedang pose, ganti filter, atau kamera butuh waktu nyambung) dan diam-diam membuang sesi yang
     // SUDAH DIBAYAR kalau timer ini kena. Kasih waktu lebih longgar di sini saja, bukan dihilangkan total.
@@ -146,6 +147,7 @@ function AnimatedRoutes() {
           <Route path="/kasir" component={CrewCashier} />
           <Route path="/superadmin" component={SuperadminDashboard} />
           <Route path="/hp/:code">{(params) => <PhoneEntry code={params.code} />}</Route>
+          <Route path="/g/:token">{(params) => <EventPublicGallery token={params.token} />}</Route>
           <Route path="/share/:id">{(params) => <ShareGallery id={params.id} />}</Route>
           <Route>
             <div className="flex h-full items-center justify-center text-muted">Halaman tidak ditemukan</div>
@@ -176,7 +178,7 @@ export default function App() {
   // see the banner/renew, and existing public share links shouldn't break): admin
   // logs in with its own tenant credentials, superadmin is a separate platform-wide
   // login, and the public share page is opened by customers, not the kiosk.
-  const isExemptRoute = IS_KIOSK_PREVIEW || location.startsWith("/admin") || location === "/m" || location === "/kasir" || location.startsWith("/superadmin") || location.startsWith("/share") || location.startsWith("/hp/");
+  const isExemptRoute = IS_KIOSK_PREVIEW || location.startsWith("/admin") || location === "/m" || location === "/kasir" || location.startsWith("/superadmin") || location.startsWith("/share") || location.startsWith("/g/") || location.startsWith("/hp/");
   const needsPairing = !paired && !isExemptRoute;
   const subscriptionLocked = locked && !isExemptRoute;
   const isDeviceMismatched = deviceMismatch && !isExemptRoute;

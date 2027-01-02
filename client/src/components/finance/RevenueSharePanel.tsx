@@ -11,7 +11,7 @@ const PRESETS = [
   { id: "30d", label: "30 hari", range: () => [wibToday(-29), wibToday()] },
 ] as const;
 
-const blank: RevenueShareInput = { partnerName: "", boothId: null, sharePercent: 20, costPercent: 0, basis: "gross", startsOn: null, endsOn: null, note: "" };
+const blank: RevenueShareInput = { partnerName: "", boothId: null, sharePercent: 20, fixedAmount: null, costPercent: 0, basis: "gross", startsOn: null, endsOn: null, note: "" };
 
 function Stat({ label, value, note, strong = false }: { label: string; value: number; note?: string; strong?: boolean }) {
   return (
@@ -52,7 +52,7 @@ export default function RevenueSharePanel({ api }: { api: FinanceApi }) {
   const openEdit = (share?: RevenueShare) => {
     setFormError(null);
     setEditing(share
-      ? { id: share.id, form: { partnerName: share.partnerName, boothId: share.boothId, sharePercent: share.sharePercent, costPercent: share.costPercent, basis: share.basis, startsOn: share.startsOn, endsOn: share.endsOn, note: share.note ?? "", active: share.active } }
+      ? { id: share.id, form: { partnerName: share.partnerName, boothId: share.boothId, sharePercent: share.sharePercent, fixedAmount: share.fixedAmount, costPercent: share.costPercent, basis: share.basis, startsOn: share.startsOn, endsOn: share.endsOn, note: share.note ?? "", active: share.active } }
       : { id: null, form: { ...blank } });
   };
   const save = async () => {
@@ -84,8 +84,8 @@ export default function RevenueSharePanel({ api }: { api: FinanceApi }) {
     finally { setSaving(false); }
   };
   const exportCsv = () => data && downloadCsv(`bagi-hasil-${from}-sd-${to}.csv`, [
-    ["Mitra", "Booth", "Persen mitra", "Dasar", "Pemasukan", "Biaya", "Dasar hitung", "Bagian mitra", "Bagian kita", "Sudah dibayar", "Sisa"],
-    ...data.items.filter((i) => i.share.active).map((i) => [i.share.partnerName, boothLabel(i.share), i.share.sharePercent, i.share.basis === "net" ? `Bersih (biaya ${i.share.costPercent}%)` : "Kotor", i.gross, i.cost, i.base, i.partner, i.owner, i.paid, i.outstanding]),
+    ["Mitra", "Booth", "Bagian per sesi / persen", "Dasar", "Pemasukan", "Biaya", "Dasar hitung", "Bagian mitra", "Bagian kita", "Sudah dibayar", "Sisa"],
+    ...data.items.filter((i) => i.share.active).map((i) => [i.share.partnerName, boothLabel(i.share), i.share.fixedAmount ? `Rp ${i.share.fixedAmount} per sesi` : `${i.share.sharePercent}%`, i.share.basis === "net" ? `Bersih (biaya ${i.share.costPercent}%)` : "Kotor", i.gross, i.cost, i.base, i.partner, i.owner, i.paid, i.outstanding]),
   ]);
 
   const setForm = (patch: Partial<RevenueShareInput>) => setEditing((cur) => (cur ? { ...cur, form: { ...cur.form, ...patch } } : cur));
@@ -135,7 +135,7 @@ export default function RevenueSharePanel({ api }: { api: FinanceApi }) {
                 <div>
                   <h4 className="font-display text-lg font-semibold">{item.share.partnerName} {!item.share.active && <span className="ml-1 rounded-full bg-fg/10 px-2 py-0.5 text-[10px] font-semibold uppercase text-fg/55">Nonaktif</span>}</h4>
                   <p className="mt-0.5 text-xs text-fg/55">
-                    {boothLabel(item.share)} · {item.share.sharePercent}% untuk mitra · dihitung dari {item.share.basis === "net" ? `pemasukan bersih (biaya ${item.share.costPercent}% dipotong dulu)` : "pemasukan kotor"}
+                    {boothLabel(item.share)} · {item.share.fixedAmount ? `${rupiah(item.share.fixedAmount)} per sesi berbayar` : `${item.share.sharePercent}%`} untuk mitra · dihitung dari {item.share.basis === "net" ? `pemasukan bersih (biaya ${item.share.costPercent}% dipotong dulu)` : "pemasukan kotor"}
                     {(item.share.startsOn || item.share.endsOn) && ` · berlaku ${item.share.startsOn ?? "…"} s/d ${item.share.endsOn ?? "…"}`}
                   </p>
                   {item.share.boothMissing && <p className="mt-1 text-xs text-amber-600">Booth untuk perjanjian ini sudah dihapus, jadi tidak ada uang yang terhitung. Edit dan pilih booth lain.</p>}
@@ -195,10 +195,22 @@ export default function RevenueSharePanel({ api }: { api: FinanceApi }) {
                 {data?.booths.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
               </Select>
             </label>
+            <label className="block text-xs text-fg/55">Cara hitung bagian mitra
+              <Select className={inputClass} value={editing.form.fixedAmount === null ? "percent" : "fixed"} onChange={(e) => setForm({ fixedAmount: e.target.value === "fixed" ? 10000 : null })}>
+                <option value="percent">Persentase dari pemasukan</option>
+                <option value="fixed">Nominal tetap per sesi berbayar</option>
+              </Select>
+            </label>
             <div className="grid grid-cols-2 gap-3">
-              <label className="block text-xs text-fg/55">Bagian mitra (%)
-                <input type="number" min={0} max={100} step={0.5} className={inputClass} value={editing.form.sharePercent} onChange={(e) => setForm({ sharePercent: Number(e.target.value) })} />
-              </label>
+              {editing.form.fixedAmount === null ? (
+                <label className="block text-xs text-fg/55">Bagian mitra (%)
+                  <input type="number" min={0} max={100} step={0.5} className={inputClass} value={editing.form.sharePercent} onChange={(e) => setForm({ sharePercent: Number(e.target.value) })} />
+                </label>
+              ) : (
+                <label className="block text-xs text-fg/55">Bagian mitra per sesi (Rp)
+                  <input type="number" min={0} step={1000} className={inputClass} value={editing.form.fixedAmount || ""} onChange={(e) => setForm({ fixedAmount: Math.max(0, Math.round(Number(e.target.value) || 0)) })} />
+                </label>
+              )}
               <label className="block text-xs text-fg/55">Dihitung dari
                 <Select className={inputClass} value={editing.form.basis} onChange={(e) => setForm({ basis: e.target.value as "gross" | "net" })}>
                   <option value="gross">Pemasukan kotor</option>

@@ -15,6 +15,11 @@ export type VoucherLike = {
 
 export type Refusal = { error: string; status: number };
 
+/** Both kinds of cash code: the prepaid invoice ('cash') and the reusable crew code ('cash_code'). */
+export const isCashVoucher = (voucherType: string) => voucherType === "cash" || voucherType === "cash_code";
+
+export const VOUCHER_CATEGORIES = ["discount", "staff", "cash_code"] as const;
+
 const money = (n: number) => Math.round(n);
 export const rupiah = (n: number) => `Rp ${money(n).toLocaleString("id-ID")}`;
 
@@ -46,7 +51,7 @@ export function sessionRefusesVoucher(
   if (session.paymentStatus === "success" || session.paymentPurpose === "additional_print") {
     return { error: "Sesi ini sudah lunas. Voucher tidak dipakai.", status: 409 };
   }
-  if (alreadyDiscounted && voucher.voucherType !== "cash") return { error: "Sesi ini sudah memakai satu voucher diskon.", status: 409 };
+  if (alreadyDiscounted && !isCashVoucher(voucher.voucherType)) return { error: "Sesi ini sudah memakai satu voucher diskon.", status: 409 };
   return null;
 }
 

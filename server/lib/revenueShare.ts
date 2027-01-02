@@ -8,6 +8,7 @@ export interface ShareAgreement {
   kioskKeyId: string | null; // null together with allBooths = every booth
   allBooths: boolean;
   sharePercent: number;
+  fixedAmount?: number | null; // Rp per paid session instead of the percentage
   costPercent: number;
   basis: "gross" | "net";
   startsOn: string | null;
@@ -39,18 +40,22 @@ export function computeShare(rows: MoneyRow[], agreement: ShareAgreement, from: 
   const span = overlap(agreement, from, to);
   const empty: ShareResult = { from, to, count: 0, gross: 0, refunds: 0, cost: 0, base: 0, partner: 0, owner: 0 };
   if (!span) return empty;
-  let gross = 0, refunds = 0, count = 0;
+  let gross = 0, refunds = 0, count = 0, paidSessions = 0;
   for (const row of rows) {
     if (row.flag === "sandbox") continue;
     if (!agreement.allBooths && row.kioskKeyId !== agreement.kioskKeyId) continue;
     const day = wibDay(row.paidAt);
     if (day < span.from || day > span.to) continue;
     gross += row.amount;
-    if (row.source === "refund") refunds += -row.amount;
-    else count += 1;
+    if (row.source === "refund") { refunds += -row.amount; paidSessions -= 1; }
+    else {
+      count += 1;
+      // A second or short payment and extra prints are money, but not one more session.
+      if (row.source !== "additional_print" && !row.flag) paidSessions += 1;
+    }
   }
   const cost = agreement.basis === "net" ? round((Math.max(0, gross) * agreement.costPercent) / 100) : 0;
   const base = Math.max(0, gross - cost);
-  const partner = round((base * agreement.sharePercent) / 100);
+  const partner = agreement.fixedAmount ? Math.min(round(base), agreement.fixedAmount * Math.max(0, paidSessions)) : round((base * agreement.sharePercent) / 100);
   return { from: span.from, to: span.to, count, gross: round(gross), refunds: round(refunds), cost, base, partner, owner: round(gross) - partner };
 }

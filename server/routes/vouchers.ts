@@ -4,6 +4,7 @@ import { and, asc, desc, eq, gte, lte } from "drizzle-orm";
 import { sql } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { vouchers, voucherRedemptions, admins, kioskKeys } from "../db/schema.js";
+import { VOUCHER_CATEGORIES } from "../lib/voucherRules.js";
 import { wibDay } from "../lib/pos.js";
 import { boothsOfVouchers, type BoothScope, parseBoothScope, saveVoucherBooths } from "../lib/voucherBooths.js";
 import { recordPayment } from "../lib/moneyBook.js";
@@ -23,9 +24,14 @@ const adminEmail = async (adminId: string | undefined) => {
 
 // Shared by the single-create and bulk-create endpoints — same validation
 // either way, just applied to N generated codes instead of one given code.
-function validateVoucherPayload(body: Record<string, unknown>):
-  | { error: string }
-  | { discountType: string; discountValue: string; maxUses: number | null; active: boolean; startsAt: Date | null; expiresAt: Date | null } {
+type VoucherPayload = { voucherType: string; cashAmount: string | null; discountType: string; discountValue: string; maxUses: number | null; active: boolean; startsAt: Date | null; expiresAt: Date | null };
+
+function validateVoucherPayload(raw: Record<string, unknown>): { error: string } | VoucherPayload {
+  const voucherType = String(raw.voucherType ?? "discount");
+  if (!(VOUCHER_CATEGORIES as readonly string[]).includes(voucherType)) return { error: "Kategori voucher tidak valid" };
+  // Staff and cash codes have no discount of their own: staff is free, a cash code takes the session's price.
+  const body: Record<string, unknown> = voucherType === "discount" ? raw : { ...raw, discountType: "free", discountValue: 0 };
+  const cashAmount = voucherType === "cash_code" ? Math.round(Number(raw.cashAmount) || 0) : 0;
   const discountType = String(body.discountType ?? "percent");
   const discountValue = body.discountValue;
   if (!["percent", "fixed", "free"].includes(discountType) || Number(discountValue) < 0) {
@@ -35,6 +41,8 @@ function validateVoucherPayload(body: Record<string, unknown>):
     return { error: "Diskon persen maksimal 100" };
   }
   return {
+    voucherType,
+    cashAmount: cashAmount > 0 ? cashAmount.toFixed(2) : null,
     discountType,
     discountValue: String(Number(discountValue)),
     maxUses: body.maxUses === "" || body.maxUses == null ? null : Number(body.maxUses),
@@ -108,6 +116,7 @@ vouchersRouter.get("/report", requireAdminAuth, async (req, res) => {
       id: voucherRedemptions.id,
       voucherId: voucherRedemptions.voucherId,
       code: vouchers.code,
+      voucherType: vouchers.voucherType,
       sessionId: voucherRedemptions.sessionId,
       redemptionPurpose: voucherRedemptions.redemptionPurpose,
       originalAmount: voucherRedemptions.originalAmount,
@@ -142,6 +151,8 @@ vouchersRouter.post("/", requireAdminAuth, async (req, res) => {
   const tenantId = req.tenantId!;
   const normalizedCode = String(req.body.code ?? "").trim().toUpperCase();
   if (!normalizedCode) return res.status(400).json({ error: "Kode, tipe diskon, dan nilai diskon tidak valid" });
+  // A cash code is all it takes to start a paid session, so it may not be short enough to stumble upon.
+  if (req.body.voucherType === "cash_code" && normalizedCode.length < 4) return res.status(400).json({ error: "Kode cash minimal 4 karakter." });
   const validated = validateVoucherPayload(req.body);
   if ("error" in validated) return res.status(400).json({ error: validated.error });
   const scope = await parseBoothScope(tenantId, req.body ?? {});
@@ -171,6 +182,7 @@ vouchersRouter.post("/", requireAdminAuth, async (req, res) => {
 vouchersRouter.post("/bulk", requireAdminAuth, async (req, res) => {
   const tenantId = req.tenantId!;
   const count = Math.round(Number(req.body.count) || 0);
+  if (req.body.voucherType === "cash_code") return res.status(400).json({ error: "Kode cash dibuat satu per satu, bukan massal." });
   if (count < 1 || count > 500) return res.status(400).json({ error: "Jumlah voucher harus antara 1 dan 500" });
   const validated = validateVoucherPayload(req.body);
   if ("error" in validated) return res.status(400).json({ error: validated.error });
@@ -203,7 +215,7 @@ vouchersRouter.post("/bulk", requireAdminAuth, async (req, res) => {
 vouchersRouter.patch("/:id", requireAdminAuth, async (req, res) => {
   // Whitelisted: spreading the body let a client rewrite usedCount, voucherType, cashAmount, createdAt …
   const patch: Record<string, any> = {};
-  for (const key of ["code", "discountType", "discountValue", "maxUses", "active", "startsAt", "expiresAt", "customerName"]) {
+  for (const key of ["code", "discountType", "discountValue", "maxUses", "active", "startsAt", "expiresAt", "customerName", "cashAmount"]) {
     if (req.body?.[key] !== undefined) patch[key] = req.body[key];
   }
   if (patch.discountType !== undefined && !["percent", "fixed", "free"].includes(String(patch.discountType))) return res.status(400).json({ error: "Tipe diskon tidak valid" });
@@ -220,6 +232,12 @@ vouchersRouter.patch("/:id", requireAdminAuth, async (req, res) => {
   if (Object.keys(patch).length === 0) return res.status(400).json({ error: "Tidak ada perubahan yang dikirim" });
   if (patch.code) patch.code = String(patch.code).trim().toUpperCase();
   if (patch.discountValue != null) patch.discountValue = String(Number(patch.discountValue));
+  if (patch.cashAmount !== undefined) {
+    const [current] = await db.select({ voucherType: vouchers.voucherType }).from(vouchers).where(and(eq(vouchers.id, String(req.params.id)), eq(vouchers.tenantId, req.tenantId!)));
+    // The amount on a prepaid invoice is money already booked; only a cash code's nominal may be changed.
+    if (current?.voucherType !== "cash_code") delete patch.cashAmount;
+    else patch.cashAmount = Number(patch.cashAmount) > 0 ? Math.round(Number(patch.cashAmount)).toFixed(2) : null;
+  }
   if (patch.maxUses === "") patch.maxUses = null;
   if (patch.startsAt !== undefined) patch.startsAt = patch.startsAt ? new Date(patch.startsAt) : null;
   if (patch.expiresAt !== undefined) patch.expiresAt = patch.expiresAt ? new Date(patch.expiresAt) : null;

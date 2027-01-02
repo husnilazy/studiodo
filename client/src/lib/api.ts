@@ -599,9 +599,20 @@ export const api = {
     request<{ event: EventItem }>(id ? `/events/${id}` : "/events", { method: id ? "PUT" : "POST", body: JSON.stringify(body) }),
   setEventEnabled: (id: string, enabled: boolean) => request<{ ok: boolean }>(`/events/${id}/enabled`, { method: "PATCH", body: JSON.stringify({ enabled }) }),
   deleteEvent: (id: string) => request<{ ok: boolean }>(`/events/${id}`, { method: "DELETE" }),
+  addEventFrame: (eventId: string, templateId: string) => request<{ ok: true }>(`/events/${eventId}/frames`, { method: "POST", body: JSON.stringify({ templateId }) }),
   getEventFrames: () => request<EventFrameOption[]>("/events/frames"),
   getEventGallery: (id: string, before?: string | null) => request<{ items: EventGalleryItem[]; next: string | null }>(`/events/${id}/gallery?limit=48${before ? `&before=${encodeURIComponent(before)}` : ""}`),
   getEventStats: (id: string) => request<EventStats>(`/events/${id}/stats`),
+  getEventReport: (id: string, range: { from?: string; to?: string } = {}) => request<EventReportData>(`/events/${id}/report?${new URLSearchParams({ from: range.from ?? "", to: range.to ?? "" })}`),
+  getEventReportPdf: async (id: string, options: { from?: string; to?: string; gallery: boolean }): Promise<Blob> => {
+    const query = new URLSearchParams({ from: options.from ?? "", to: options.to ?? "", gallery: options.gallery ? "1" : "0" });
+    const res = await fetch(`${getApiBaseUrl()}/events/${id}/report.pdf?${query}`, { cache: "no-store", headers: adminToken ? { Authorization: `Bearer ${adminToken}` } : undefined });
+    if (!res.ok) throw new ApiError(res.status, (await res.json().catch(() => ({} as { error?: string }))).error || `PDF gagal dibuat (${res.status})`);
+    return res.blob();
+  },
+  getPublicGallery: (id: string) => request<{ url: string | null }>(`/events/${id}/public-gallery`),
+  setPublicGallery: (id: string, enabled: boolean) => request<{ url: string | null }>(`/events/${id}/public-gallery`, { method: "PUT", body: JSON.stringify({ enabled }) }),
+  getEventSession: (id: string, sessionId: string) => request<EventGalleryItem>(`/events/${id}/sessions/${sessionId}`),
   getEventContacts: (id: string) => request<{ eventName: string; contacts: EventContact[] }>(`/events/${id}/contacts`),
   getActiveEvent: () => request<{ event: KioskActiveEvent | null; boothMode: "standard" | "event_only" }>("/events/active"),
   // Help chat with the STUDIODO team ("Bantuan")
@@ -633,8 +644,8 @@ export const api = {
   createCashVoucher: (body: { amount: number; customerName?: string }) => request<any>("/vouchers/cash", { method: "POST", body: JSON.stringify(body) }),
   getVouchers: () => request<any[]>("/vouchers"),
   createVoucher: (body: Record<string, unknown>) => request<any>("/vouchers", { method: "POST", body: JSON.stringify(body) }),
-  getEventVouchers: (eventId: string) => request<{ items: { id: string; code: string; usedCount: number; maxUses: number | null; active: boolean }[] }>(`/events/${eventId}/vouchers`),
-  addEventVouchers: (eventId: string, body: { codes?: string[]; count?: number; prefix?: string; maxUses: number }) => request<{ added: number; skipped: string[] }>(`/events/${eventId}/vouchers`, { method: "POST", body: JSON.stringify(body) }),
+  getEventVouchers: (eventId: string) => request<{ items: { id: string; code: string; usedCount: number; maxUses: number | null; active: boolean; category: VoucherCategory | "cash"; cashAmount: string | null }[] }>(`/events/${eventId}/vouchers`),
+  addEventVouchers: (eventId: string, body: { codes?: string[]; count?: number; prefix?: string; maxUses: number; category?: VoucherCategory; cashAmount?: number }) => request<{ added: number; skipped: string[] }>(`/events/${eventId}/vouchers`, { method: "POST", body: JSON.stringify(body) }),
   deleteEventVoucher: (eventId: string, voucherId: string) => request<{ ok: true }>(`/events/${eventId}/vouchers/${voucherId}`, { method: "DELETE" }),
   createVouchersBulk: (body: Record<string, unknown>) => request<{ codes: any[] }>("/vouchers/bulk", { method: "POST", body: JSON.stringify(body) }),
   getVoucherReport: (params: { voucherId?: string; from?: string; to?: string; limit?: number; offset?: number } = {}) => {
@@ -688,7 +699,26 @@ export type EventState = "live" | "scheduled" | "ended" | "off" | "full";
 export interface EventItem {
   id: string; name: string; description: string; imageUrl: string | null; enabled: boolean;
   startsAt: string | null; endsAt: string | null; freeEntry: boolean; voucherOnly: boolean; entryPrice: number | null; extraPrintPrice: number | null; extraPrintMax: number; timerEnabled: boolean; sessionTimerMinutes: number; maxPhotos: number;
-  hasGif: boolean; hasVideo: boolean; sessionCap: number | null; kioskKeyIds: string[]; frameIds: string[]; revertToStandard: boolean; branding: Record<string, string>; settings?: Record<string, unknown>; state: EventState; sessionCount: number;
+  hasGif: boolean; hasVideo: boolean; revenueShare?: EventShare | null; sessionCap: number | null; kioskKeyIds: string[]; frameIds: string[]; revertToStandard: boolean; branding: Record<string, string>; settings?: Record<string, unknown>; state: EventState; sessionCount: number;
+}
+export type VoucherCategory = "discount" | "staff" | "cash_code";
+export interface EventShare { partnerName: string; mode: "fixed" | "percent"; value: number; includeExtraPrint: boolean; includeStaff: boolean; includeFree: boolean }
+export type PayCategory = "qris" | "cash" | "voucher" | "staff" | "free" | "other";
+export interface EventReportRow {
+  sessionId: string; code: string; at: string; booth: string; category: PayCategory; voucherCode: string | null;
+  qris: number; cash: number; other: number; extraSheets: number; extra: number; gross: number; partner: number; owner: number; photos: number; shareUrl: string | null;
+}
+export interface EventReportData {
+  eventName: string; from: string | null; to: string | null; generatedAt: string;
+  sharing: { source: "event" | "booth" | "none"; partnerName: string; rule: string };
+  totals: {
+    sessions: number; paidSessions: number; unpaid: number;
+    qris: { count: number; amount: number }; cash: { count: number; amount: number }; other: { count: number; amount: number };
+    voucher: { count: number }; staff: { count: number }; free: { count: number };
+    extraPrint: { sheets: number; amount: number }; gross: number; partner: number; owner: number;
+  };
+  rows: EventReportRow[];
+  vouchers: { code: string; category: "voucher" | "staff" | "cash"; uses: number; amount: number; sessions: { sessionId: string; code: string }[] }[];
 }
 export type EventForm = Omit<EventItem, "id" | "state" | "sessionCount" | "imageUrl"> & { imageUrl?: string | null };
 export interface EventStats {

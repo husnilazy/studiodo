@@ -74,7 +74,7 @@ export interface PosTicket {
 export interface CrewAccount { id: string; name: string; login: string; kioskKeyId: string | null; active: boolean; lastLoginAt: string | null; createdAt: string }
 
 export interface RevenueShare {
-  id: string; partnerName: string; boothId: string | null; allBooths: boolean; boothMissing: boolean; sharePercent: number; costPercent: number;
+  id: string; partnerName: string; boothId: string | null; allBooths: boolean; boothMissing: boolean; sharePercent: number; fixedAmount: number | null; costPercent: number;
   basis: "gross" | "net"; startsOn: string | null; endsOn: string | null; note: string | null; active: boolean;
 }
 export interface RevenueShareSettlement { id: string; from: string; to: string; amount: number; paidAt: string; note: string | null }
@@ -83,7 +83,7 @@ export interface RevenueShareReport {
   items: { share: RevenueShare; from: string; to: string; count: number; gross: number; refunds: number; cost: number; base: number; partner: number; owner: number; paid: number; outstanding: number; settlements: RevenueShareSettlement[] }[];
   totals: { gross: number; partner: number; paid: number; outstanding: number };
 }
-export type RevenueShareInput = { partnerName: string; boothId: string | null; sharePercent: number; costPercent: number; basis: "gross" | "net"; startsOn: string | null; endsOn: string | null; note: string | null; active?: boolean };
+export type RevenueShareInput = { partnerName: string; boothId: string | null; sharePercent: number; fixedAmount: number | null; costPercent: number; basis: "gross" | "net"; startsOn: string | null; endsOn: string | null; note: string | null; active?: boolean };
 
 export class FinanceError extends Error {
   constructor(public status: number, message: string, public code?: string) { super(message); }

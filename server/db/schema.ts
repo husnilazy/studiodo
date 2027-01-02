@@ -20,6 +20,18 @@ import {
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => "bytea" });
 
 // Root of multi-tenancy — one row per photobooth business.
+/** Profit sharing of one event. `value` is Rp per paid session (mode "fixed") or a percentage (mode "percent"). */
+export interface EventShare {
+  partnerName: string;
+  mode: "fixed" | "percent";
+  value: number;
+  /** percent mode: extra-print money is shared too. */
+  includeExtraPrint: boolean;
+  /** fixed mode: free sessions the partner is still owed for (off unless the tenant says so). */
+  includeStaff: boolean;
+  includeFree: boolean;
+}
+
 export const tenants = pgTable("tenants", {
   id: uuid("id").primaryKey().defaultRandom(),
   name: text("name").notNull(),
@@ -465,7 +477,9 @@ export const vouchers = pgTable("vouchers", {
   active: boolean("active").notNull().default(true),
   startsAt: timestamp("starts_at"),
   expiresAt: timestamp("expires_at"),
-  voucherType: text("voucher_type").notNull().default("discount"), // 'discount' | 'cash'
+  // 'discount' (visitor) | 'staff' (free for crew/employees, never income) | 'cash' (prepaid cashier invoice, one use)
+  // | 'cash_code' (typed by the crew after taking cash at the booth; reusable, each use is booked as cash).
+  voucherType: text("voucher_type").notNull().default("discount"),
   cashAmount: numeric("cash_amount", { precision: 12, scale: 2 }),
   invoiceNumber: text("invoice_number"),
   customerName: text("customer_name"),
@@ -570,7 +584,7 @@ export const sessions = pgTable("sessions", {
   eventId: uuid("event_id").references((): AnyPgColumn => events.id, { onDelete: "set null" }),
   packageId: uuid("package_id").references(() => packages.id),
   orientation: text("orientation").notNull().default("portrait"), // 'portrait' | 'landscape'
-  paymentMethod: text("payment_method").notNull().default("qris"), // 'qris' | 'voucher'
+  paymentMethod: text("payment_method").notNull().default("qris"), // 'qris' | 'doku' | 'cash' | 'voucher' | 'staff' | 'event' | 'free' | 'offline'
   paymentStatus: text("payment_status").notNull().default("pending"), // pending | success | expired | failed
   selectedExtras: jsonb("selected_extras").$type<{ id: string; name: string; price: number; qty?: number }[]>().notNull().default([]),
   additionalPrintsPaid: integer("additional_prints_paid").notNull().default(0),
@@ -628,6 +642,7 @@ export const revenueShares = pgTable("revenue_shares", {
   boothScopeAll: boolean("booth_scope_all").notNull().default(false), // true = every booth (kioskKeyId stays null); false with null key = booth was deleted
   sharePercent: numeric("share_percent", { precision: 5, scale: 2 }).notNull(), // the partner's cut of the base
   costPercent: numeric("cost_percent", { precision: 5, scale: 2 }).notNull().default("0"), // taken off the income first (gateway fee, ink, paper), only when basis = 'net'
+  fixedAmount: integer("fixed_amount"), // set = the partner gets this much Rp per paid session instead of a percentage
   basis: text("basis").notNull().default("gross"), // 'gross' | 'net'
   startsOn: text("starts_on"), // YYYY-MM-DD (WIB), null = no start
   endsOn: text("ends_on"),
@@ -687,6 +702,8 @@ export const events = pgTable("events", {
   extraPrintMax: integer("extra_print_max").notNull().default(5),
   settings: jsonb("settings").$type<Record<string, unknown>>().notNull().default({}), // look + session mode overrides, see sanitizeEventSettings
   entryPrice: integer("entry_price"), // paid event: one price per session, no package menu; null = the booth's own packages
+  publicGalleryToken: text("public_gallery_token"), // set = anyone with #/g/<token> sees this event's framed results (unique, migration 0064)
+  revenueShare: jsonb("revenue_share").$type<EventShare | null>(), // profit sharing of THIS event (lib/eventReport.ts); null = the booth agreements apply
   timerEnabled: boolean("timer_enabled").notNull().default(true),
   sessionTimerMinutes: integer("session_timer_minutes").notNull().default(5),
   maxPhotos: integer("max_photos").notNull().default(0), // 0 = follow the booth's own limit
